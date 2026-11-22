@@ -8,7 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { supabase, type WasteReport, type Profile, type Area, type DriverAssignment, type VehicleLocation, type Reward, type SurplusFood } from '@/lib/supabase';
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
-import { cleanFoodDescription } from '@/lib/foodOtp';
+import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
 
 // ========= Admin Delete Helpers (localStorage backed) =========
 const DELETED_REPORTS_KEY = 'wastify_admin_deleted_reports';
@@ -329,16 +329,53 @@ export function AdminDashboard() {
 
                           {/* Assigned NGO / OTP Info */}
                           {food.status === 'accepted' && (
-                            <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-2.5 text-xs text-blue-900 font-medium flex items-center justify-between">
-                              <span>🏢 Assigned NGO: <strong className="text-blue-950">{food.ngo?.full_name || 'Partner NGO'}</strong></span>
-                              <span className="text-[11px] text-blue-700">⏳ Pending Citizen OTP Verification</span>
+                            <div className="space-y-2">
+                              <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-2.5 text-xs text-blue-900 font-medium flex items-center justify-between">
+                                <span>🏢 Assigned NGO: <strong className="text-blue-950">{food.ngo?.full_name || 'Partner NGO'}</strong></span>
+                              </div>
+                              {extractNgoPhoto(food.description) ? (
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 space-y-2">
+                                  <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                                    📸 NGO Pickup Photo Proof Uploaded
+                                  </p>
+                                  <img
+                                    src={extractNgoPhoto(food.description)!}
+                                    alt="NGO pickup proof"
+                                    className="rounded-lg w-full max-h-32 object-cover border border-emerald-200"
+                                  />
+                                  {extractNgoPickupLocation(food.description) && (
+                                    <p className="text-[11px] text-emerald-800 font-mono">
+                                      📍 NGO GPS: {extractNgoPickupLocation(food.description)!.lat.toFixed(5)}, {extractNgoPickupLocation(food.description)!.lng.toFixed(5)}
+                                    </p>
+                                  )}
+                                  <p className="text-[11px] text-emerald-800 font-medium">⏳ Awaiting Citizen OTP Verification</p>
+                                </div>
+                              ) : (
+                                <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900 font-medium flex items-center gap-2">
+                                  <span>⏳ Assigned to NGO — Awaiting NGO Pickup Photo Proof</span>
+                                </div>
+                              )}
                             </div>
                           )}
 
                           {food.status === 'collected' && (
-                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 text-xs text-emerald-900 font-medium flex items-center gap-2">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                              <span>Pickup verified with Citizen OTP & collected by <strong>{food.ngo?.full_name || 'NGO Partner'}</strong></span>
+                            <div className="space-y-2">
+                              {extractNgoPhoto(food.description) && (
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 space-y-2">
+                                  <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                                    📸 NGO Pickup Photo Proof
+                                  </p>
+                                  <img
+                                    src={extractNgoPhoto(food.description)!}
+                                    alt="NGO pickup proof"
+                                    className="rounded-lg w-full max-h-28 object-cover border border-emerald-200"
+                                  />
+                                </div>
+                              )}
+                              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 text-xs text-emerald-900 font-medium flex items-center gap-2">
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                <span>Pickup verified with Citizen OTP & collected by <strong>{food.ngo?.full_name || 'NGO Partner'}</strong></span>
+                              </div>
                             </div>
                           )}
                         </div>

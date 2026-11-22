@@ -20,6 +20,8 @@ import {
   Building2,
   User,
   Award,
+  Camera,
+  X,
 } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { Modal } from '@/components/ui/Modal';
@@ -28,7 +30,7 @@ import { Spinner, EmptyState } from '@/components/ui/Spinner';
 import { useAuth } from '@/context/AuthContext';
 import { supabase, type RecyclableListing, type SurplusFood, type Profile } from '@/lib/supabase';
 import { WASTE_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
-import { cleanFoodDescription, extractFoodOtp } from '@/lib/foodOtp';
+import { cleanFoodDescription, extractFoodOtp, extractNgoPhoto, embedNgoProof } from '@/lib/foodOtp';
 import {
   NGO_CATEGORIES,
   extractNgoCategories,
@@ -66,6 +68,15 @@ export function NgoDashboard() {
   const [enteredOtp, setEnteredOtp] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+
+  // Photo Proof Upload Modal state for food donations
+  const [photoProofFood, setPhotoProofFood] = useState<(SurplusFood & { citizen: Profile }) | null>(null);
+  const [proofPhotoUrl, setProofPhotoUrl] = useState('');
+  const [proofGpsLat, setProofGpsLat] = useState<number | null>(null);
+  const [proofGpsLng, setProofGpsLng] = useState<number | null>(null);
+  const [proofGpsStatus, setProofGpsStatus] = useState<'idle' | 'detecting' | 'done' | 'error'>('idle');
+  const [proofUploading, setProofUploading] = useState(false);
+  const [proofSubmitting, setProofSubmitting] = useState(false);
 
   // Extract NGO categories registered in address or fallback
   const myCategories = extractNgoCategories(profile?.address);
@@ -209,6 +220,94 @@ export function NgoDashboard() {
     setOtpModalFood(null);
     setEnteredOtp('');
     setOtpError(null);
+  }
+
+  // ======== Photo Proof Upload Helpers ========
+  function handleProofPhotoUpload(file: File) {
+    setProofUploading(true);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX_WIDTH = 800;
+        const MAX_HEIGHT = 800;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; }
+        } else {
+          if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          setProofPhotoUrl(canvas.toDataURL('image/jpeg', 0.72));
+        } else {
+          setProofPhotoUrl(e.target?.result as string || '');
+        }
+        setProofUploading(false);
+      };
+      img.src = e.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function fetchProofGps() {
+    if (!navigator.geolocation) {
+      setProofGpsStatus('error');
+      return;
+    }
+    setProofGpsStatus('detecting');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setProofGpsLat(pos.coords.latitude);
+        setProofGpsLng(pos.coords.longitude);
+        setProofGpsStatus('done');
+      },
+      () => { setProofGpsStatus('error'); },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
+  async function handleSubmitPhotoProof(e: React.FormEvent) {
+    e.preventDefault();
+    if (!photoProofFood || !proofPhotoUrl || proofGpsLat === null || proofGpsLng === null) return;
+    setProofSubmitting(true);
+
+    const newDescription = embedNgoProof(photoProofFood.description || '', proofPhotoUrl, proofGpsLat, proofGpsLng);
+    await supabase.from('surplus_food').update({ description: newDescription }).eq('id', photoProofFood.id);
+
+    setProofSubmitting(false);
+    setPhotoProofFood(null);
+    setProofPhotoUrl('');
+    setProofGpsLat(null);
+    setProofGpsLng(null);
+    setProofGpsStatus('idle');
+    loadData();
+  }
+
+  function openPhotoProofModal(food: SurplusFood & { citizen: Profile }) {
+    setPhotoProofFood(food);
+    setProofPhotoUrl('');
+    setProofGpsLat(null);
+    setProofGpsLng(null);
+    setProofGpsStatus('idle');
+    // Auto-detect GPS when modal opens
+    if (navigator.geolocation) {
+      setProofGpsStatus('detecting');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setProofGpsLat(pos.coords.latitude);
+          setProofGpsLng(pos.coords.longitude);
+          setProofGpsStatus('done');
+        },
+        () => { setProofGpsStatus('error'); },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
   }
 
   if (!profile) return <Spinner label="Loading..." />;
@@ -548,21 +647,48 @@ export function NgoDashboard() {
                           )}
 
                           {food.status === 'accepted' && (
-                            <div>
-                              <button
-                                onClick={() => {
-                                  setOtpModalFood(food);
-                                  setEnteredOtp('');
-                                  setOtpError(null);
-                                }}
-                                className="btn-primary text-xs py-2 px-3 w-full justify-center flex items-center gap-1.5 shadow-sm cursor-pointer"
-                              >
-                                <KeyRound className="h-4 w-4" />
-                                <span>Complete Pickup (Enter Citizen OTP)</span>
-                              </button>
-                              <p className="text-[11px] text-slate-400 text-center mt-1.5">
-                                Ask the citizen for the 4-digit code shown on their screen
-                              </p>
+                            <div className="space-y-2">
+                              {extractNgoPhoto(food.description) ? (
+                                <>
+                                  {/* Photo proof already uploaded — show preview and OTP button */}
+                                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 space-y-2">
+                                    <p className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                                      <Camera className="h-3.5 w-3.5 text-emerald-700" />
+                                      📸 Photo Proof Uploaded — Waiting for Citizen OTP
+                                    </p>
+                                    <img
+                                      src={extractNgoPhoto(food.description)!}
+                                      alt="Pickup proof"
+                                      className="rounded-lg w-full max-h-40 object-cover border border-emerald-200"
+                                    />
+                                  </div>
+                                  <button
+                                    onClick={() => {
+                                      setOtpModalFood(food);
+                                      setEnteredOtp('');
+                                      setOtpError(null);
+                                    }}
+                                    className="btn-primary text-xs py-2 px-3 w-full justify-center flex items-center gap-1.5 shadow-sm cursor-pointer"
+                                  >
+                                    <KeyRound className="h-4 w-4" />
+                                    <span>Enter Citizen OTP to Complete</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {/* No photo proof yet — show upload button */}
+                                  <button
+                                    onClick={() => openPhotoProofModal(food)}
+                                    className="btn-primary text-xs py-2 px-3 w-full justify-center flex items-center gap-1.5 shadow-sm cursor-pointer bg-gradient-to-r from-blue-600 to-indigo-600"
+                                  >
+                                    <Camera className="h-4 w-4" />
+                                    <span>Upload Pickup Photo Proof</span>
+                                  </button>
+                                  <p className="text-[11px] text-slate-400 text-center">
+                                    Take a photo at the pickup location to verify your arrival
+                                  </p>
+                                </>
+                              )}
                             </div>
                           )}
 
@@ -803,6 +929,130 @@ export function NgoDashboard() {
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>{verifying ? 'Verifying...' : 'Verify OTP & Complete'}</span>
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Photo Proof Upload Modal for Food Pickup */}
+      {photoProofFood && (
+        <Modal
+          open={Boolean(photoProofFood)}
+          onClose={() => setPhotoProofFood(null)}
+          title="Upload Pickup Photo Proof"
+        >
+          <form onSubmit={handleSubmitPhotoProof} className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900 text-sm">{photoProofFood.food_type}</span>
+                <span className="badge bg-amber-100 text-amber-800 font-semibold">{photoProofFood.quantity || 'N/A'}</span>
+              </div>
+              <p>Donor: <strong className="text-slate-900">{photoProofFood.citizen?.full_name || 'Citizen'}</strong></p>
+              <p className="text-emerald-800 font-medium">📍 {photoProofFood.address}</p>
+            </div>
+
+            <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-3.5 text-xs text-blue-900 leading-relaxed">
+              <p className="font-bold flex items-center gap-1 text-blue-950 mb-1">
+                <Camera className="h-3.5 w-3.5 text-blue-700" />
+                Photo Proof Required
+              </p>
+              Take a photo at the pickup location to verify your arrival. Your GPS location will be captured automatically.
+            </div>
+
+            {/* Photo Upload */}
+            <div>
+              <label className="label">Pickup Photo</label>
+              {proofPhotoUrl ? (
+                <div className="relative">
+                  <img src={proofPhotoUrl} alt="Proof" className="rounded-xl w-full max-h-48 object-cover border border-slate-200" />
+                  <button
+                    type="button"
+                    onClick={() => setProofPhotoUrl('')}
+                    className="absolute top-2 right-2 bg-white/90 rounded-full p-1 shadow cursor-pointer hover:bg-red-50"
+                  >
+                    <X className="h-4 w-4 text-red-600" />
+                  </button>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-blue-400 hover:bg-blue-50/30 transition-colors">
+                  <Camera className="h-8 w-8 text-slate-400 mb-1" />
+                  <span className="text-xs text-slate-500 font-medium">
+                    {proofUploading ? 'Compressing...' : 'Click to upload photo'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleProofPhotoUpload(f);
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* GPS Location */}
+            <div>
+              <label className="label">GPS Location</label>
+              {proofGpsStatus === 'detecting' && (
+                <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 rounded-xl p-2.5 border border-blue-200">
+                  <Activity className="h-4 w-4 animate-pulse" />
+                  <span>Detecting your GPS location...</span>
+                </div>
+              )}
+              {proofGpsStatus === 'done' && proofGpsLat !== null && proofGpsLng !== null && (
+                <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 rounded-xl p-2.5 border border-emerald-200">
+                  <MapPin className="h-4 w-4 text-emerald-600" />
+                  <span className="font-mono font-semibold">{proofGpsLat.toFixed(5)}, {proofGpsLng.toFixed(5)}</span>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 ml-auto" />
+                </div>
+              )}
+              {proofGpsStatus === 'error' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 rounded-xl p-2.5 border border-red-200">
+                    <AlertCircle className="h-4 w-4 text-red-600" />
+                    <span>Could not detect GPS. Please enable location access.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={fetchProofGps}
+                    className="btn-secondary text-xs w-full justify-center cursor-pointer"
+                  >
+                    Retry GPS Detection
+                  </button>
+                </div>
+              )}
+              {proofGpsStatus === 'idle' && (
+                <button
+                  type="button"
+                  onClick={fetchProofGps}
+                  className="btn-secondary text-xs w-full justify-center flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MapPin className="h-4 w-4" />
+                  <span>Detect GPS Location</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPhotoProofFood(null)}
+                className="btn-secondary flex-1 justify-center text-xs"
+                disabled={proofSubmitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={proofSubmitting || !proofPhotoUrl || proofGpsLat === null || proofGpsLng === null}
+                className="btn-primary flex-1 justify-center text-xs flex items-center gap-1.5"
+              >
+                <Camera className="h-4 w-4" />
+                <span>{proofSubmitting ? 'Uploading...' : 'Submit Photo Proof'}</span>
               </button>
             </div>
           </form>

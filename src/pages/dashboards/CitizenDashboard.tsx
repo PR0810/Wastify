@@ -9,7 +9,7 @@ import { useAuth } from '@/context/AuthContext';
 import { supabase, type WasteReport, type RecyclableListing, type SurplusFood, type Certificate, type VehicleLocation, type Profile } from '@/lib/supabase';
 import { WASTE_TYPES, REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
-import { generateOtp, extractFoodOtp, cleanFoodDescription } from '@/lib/foodOtp';
+import { generateOtp, extractFoodOtp, cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
 import {
   NGO_CATEGORIES,
   extractListingCategory,
@@ -790,6 +790,8 @@ function RecyclableCard({ item }: { item: RecyclableListing }) {
 function FoodCard({ food }: { food: SurplusFood & { ngo?: Profile } }) {
   const displayDesc = cleanFoodDescription(food.description);
   const otp = extractFoodOtp(food.description, food.id);
+  const ngoPhoto = extractNgoPhoto(food.description);
+  const ngoLocation = extractNgoPickupLocation(food.description);
 
   let statusLabel = 'Available';
   let badgeColor = 'bg-amber-100 text-amber-800 border-amber-300';
@@ -797,8 +799,8 @@ function FoodCard({ food }: { food: SurplusFood & { ngo?: Profile } }) {
     statusLabel = 'Pending NGO Assignment';
     badgeColor = 'bg-amber-100 text-amber-800 border-amber-200';
   } else if (food.status === 'accepted') {
-    statusLabel = food.ngo ? `Assigned to ${food.ngo.full_name}` : 'Assigned to NGO (Pending Pickup)';
-    badgeColor = 'bg-blue-100 text-blue-800 border-blue-200';
+    statusLabel = ngoPhoto ? 'NGO Arrived — Verify & Share OTP' : 'Pending Pickup';
+    badgeColor = ngoPhoto ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-blue-100 text-blue-800 border-blue-200';
   } else if (food.status === 'collected') {
     statusLabel = 'Collected / Completed';
     badgeColor = 'bg-emerald-100 text-emerald-800 border-emerald-200';
@@ -837,6 +839,49 @@ function FoodCard({ food }: { food: SurplusFood & { ngo?: Profile } }) {
         </div>
       )}
 
+      {/* NGO Photo Proof & Arrival Status for accepted food */}
+      {food.status === 'accepted' && (
+        <div className="mt-3.5 space-y-3">
+          {ngoPhoto ? (
+            <>
+              {/* NGO has uploaded proof — show photo, GPS, and verification prompt */}
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-3 space-y-2.5">
+                <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                  📸 NGO Pickup Photo Proof
+                </p>
+                <img
+                  src={ngoPhoto}
+                  alt="NGO pickup proof"
+                  className="rounded-lg w-full max-h-48 object-cover border border-emerald-200"
+                />
+                {ngoLocation && (
+                  <div className="flex items-center gap-2 text-xs text-emerald-800">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-mono font-semibold">{ngoLocation.lat.toFixed(5)}, {ngoLocation.lng.toFixed(5)}</span>
+                    <a
+                      href={`https://www.google.com/maps?q=${ngoLocation.lat},${ngoLocation.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-auto text-blue-600 font-bold hover:underline"
+                    >
+                      View on Map →
+                    </a>
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-2.5 text-xs text-blue-900 font-medium">
+                ✅ NGO has arrived! Verify the photo above and share your OTP below to complete the handover.
+              </div>
+            </>
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900 font-medium flex items-center gap-2">
+              <Clock className="h-3.5 w-3.5 text-amber-700" />
+              <span>⏳ NGO is on the way — waiting for pickup photo proof</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Secret Verification OTP for Citizen */}
       {food.status !== 'collected' && food.status !== 'rejected' && (
         <div className="mt-3.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3 shadow-xs">
@@ -861,9 +906,23 @@ function FoodCard({ food }: { food: SurplusFood & { ngo?: Profile } }) {
       )}
 
       {food.status === 'collected' && (
-        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span>Food successfully collected & verified via Citizen OTP</span>
+        <div className="mt-3 space-y-2">
+          {ngoPhoto && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 space-y-2">
+              <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                📸 NGO Pickup Photo Proof
+              </p>
+              <img
+                src={ngoPhoto}
+                alt="NGO pickup proof"
+                className="rounded-lg w-full max-h-36 object-cover border border-emerald-200"
+              />
+            </div>
+          )}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>Food successfully collected & verified via Citizen OTP</span>
+          </div>
         </div>
       )}
     </div>
