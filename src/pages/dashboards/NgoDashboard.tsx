@@ -114,18 +114,18 @@ export function NgoDashboard() {
     function handleSwitchTab(e: Event) {
       const customEvent = e as CustomEvent<{ tab: string }>;
       const tab = customEvent.detail?.tab;
-      if (tab === 'food') setActiveTab('food');
+      if (tab === 'food' && !scrapShop) setActiveTab('food');
       if (tab === 'recyclable' || tab === 'recyclables') setActiveTab('recyclable');
     }
     window.addEventListener('ngo-switch-tab', handleSwitchTab);
 
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
-    if (tabParam === 'food') setActiveTab('food');
+    if (tabParam === 'food' && !scrapShop) setActiveTab('food');
     if (tabParam === 'recyclable' || tabParam === 'recyclables') setActiveTab('recyclable');
 
     return () => window.removeEventListener('ngo-switch-tab', handleSwitchTab);
-  }, []);
+  }, [scrapShop]);
 
   // Check if a recyclable listing matches this NGO / Scrap Shop
   function isListingMatched(item: RecyclableListing): boolean {
@@ -433,19 +433,26 @@ export function NgoDashboard() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-4 ${scrapShop ? 'lg:grid-cols-2' : 'lg:grid-cols-4'}`}>
         <StatCard icon={Coins} label="Matching Sell Requests" value={availableMatched} color="teal" />
         <StatCard icon={CheckCircle2} label="Waste Collected" value={collectedRecyc} color="green" />
-        <StatCard icon={Utensils} label="Available Food Donations" value={availableFood} color="orange" />
-        <StatCard icon={CheckCircle2} label="Food Rescued" value={collectedFood} color="green" />
+        {!scrapShop && (
+          <>
+            <StatCard icon={Utensils} label="Available Food Donations" value={availableFood} color="orange" />
+            <StatCard icon={CheckCircle2} label="Food Rescued" value={collectedFood} color="green" />
+          </>
+        )}
       </div>
 
       {/* Tabs */}
       <div className="mt-8 flex gap-1 border-b border-slate-200 overflow-x-auto">
-        {[
-          { id: 'recyclable', label: `💰 Citizen Waste Sell Requests (${availableRecyc})` },
-          { id: 'food', label: `🍲 Surplus Food Donations (${availableFood})` },
-        ].map((tab) => (
+        {(scrapShop
+          ? [{ id: 'recyclable', label: `🏪 Scrap Collection Requests (${availableMatched})` }]
+          : [
+              { id: 'recyclable', label: `💰 Citizen Waste Sell Requests (${availableRecyc})` },
+              { id: 'food', label: `🍲 Surplus Food Donations (${availableFood})` },
+            ]
+        ).map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as typeof activeTab)}
@@ -682,7 +689,7 @@ export function NgoDashboard() {
             </div>
           )}
 
-          {activeTab === 'food' && (
+          {activeTab === 'food' && !scrapShop && (
             <div>
               {foodListings.length === 0 ? (
                 <EmptyState icon={<Utensils className="h-10 w-10" />} title="No food donations" message="Citizen surplus food listings will appear here." />

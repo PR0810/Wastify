@@ -28,6 +28,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getRoleInfo } from '@/lib/constants';
+import { isScrapShop } from '@/lib/ngoCategories';
 
 export type NavItem = {
   label: string;
@@ -174,6 +175,23 @@ export function DashboardLayout({
     }
 
     if (role === 'ngo') {
+      const scrapShopUser = isScrapShop(profile?.address);
+      if (scrapShopUser) {
+        return [
+          {
+            label: 'Dashboard',
+            path: '/app',
+            icon: <LayoutDashboard className="h-5 w-5 text-indigo-500" />,
+          },
+          {
+            label: 'Scrap Requests',
+            path: '/app?tab=recyclables',
+            icon: <Activity className="h-5 w-5 text-teal-500" />,
+            isAction: true,
+            actionType: 'ngo-tab-recyclables',
+          },
+        ];
+      }
       return [
         {
           label: 'Dashboard',
