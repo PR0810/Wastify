@@ -583,6 +583,14 @@ export function CitizenChatbot({
     }
   }, [messages, isOpen]);
 
+  useEffect(() => {
+    function handleOpenChatbot() {
+      setIsOpen(true);
+    }
+    window.addEventListener('open-citizen-chatbot', handleOpenChatbot);
+    return () => window.removeEventListener('open-citizen-chatbot', handleOpenChatbot);
+  }, []);
+
   const handleSend = (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
     if (!text) return;

@@ -22,6 +22,7 @@ import {
   Mail,
   MapPin,
   Clock,
+  Bot,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -89,6 +90,13 @@ export function DashboardLayout({
           label: t('nav.games'),
           path: '/app/learning?view=games',
           icon: <Gamepad2 className="h-5 w-5 text-purple-500" />,
+        },
+        {
+          label: t('nav.aiAssistant'),
+          path: '#ai-assistant',
+          icon: <Bot className="h-5 w-5 text-teal-600" />,
+          isAction: true,
+          actionType: 'open-citizen-chatbot',
         },
         {
           label: t('nav.reportWaste'),
@@ -244,6 +252,13 @@ export function DashboardLayout({
           setTimeout(() => window.dispatchEvent(new CustomEvent('ngo-switch-tab', { detail: { tab } })), 150);
         } else {
           window.dispatchEvent(new CustomEvent('ngo-switch-tab', { detail: { tab } }));
+        }
+      } else if (item.actionType === 'open-citizen-chatbot') {
+        if (location.pathname !== '/app') {
+          navigate('/app');
+          setTimeout(() => window.dispatchEvent(new CustomEvent('open-citizen-chatbot')), 150);
+        } else {
+          window.dispatchEvent(new CustomEvent('open-citizen-chatbot'));
         }
       } else {
         window.dispatchEvent(new CustomEvent(item.actionType));

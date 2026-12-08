@@ -46,6 +46,7 @@ const en: TranslationDict = {
   'nav.reportWaste': 'Report Waste',
   'nav.sellWaste': 'Sell Waste',
   'nav.donateFood': 'Donate Food',
+  'nav.aiAssistant': 'AI Assistant',
   'nav.signOut': 'Sign Out',
   'nav.profile': 'Profile',
   'nav.activeTasks': 'Active Tasks',
