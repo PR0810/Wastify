@@ -81,7 +81,7 @@ function getLangCache(lang: string): Map<string, string> {
   if (!cache) {
     cache = new Map<string, string>();
     try {
-      const raw = localStorage.getItem(`wastify_tr_cache_v2_${lang}`);
+      const raw = localStorage.getItem(`wastify_tr_cache_v3_${lang}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         for (const [k, v] of Object.entries(parsed)) {
@@ -99,7 +99,7 @@ function getLangCache(lang: string): Map<string, string> {
 function persistLangCache(lang: string, cache: Map<string, string>) {
   try {
     const entries = Array.from(cache.entries()).slice(-2000);
-    localStorage.setItem(`wastify_tr_cache_v2_${lang}`, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(`wastify_tr_cache_v3_${lang}`, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore storage quota errors
   }
@@ -140,14 +140,14 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
 
   if (missing.length === 0) return result;
 
-  // Build larger batches (~3500 chars, max 50 items) so the entire page translates in 1-2 parallel requests
+  // Keep chunks under ~1000 chars / 20 items so URLs never hit 414 URI Too Long
   const chunks: string[][] = [];
   let currentChunk: string[] = [];
   let currentLen = 0;
 
   for (const item of missing) {
     const singleLine = item.replace(/\s*\n\s*/g, ' ');
-    if ((currentLen + singleLine.length + 8 > 3500 || currentChunk.length >= 50) && currentChunk.length > 0) {
+    if ((currentLen + singleLine.length + 8 > 1000 || currentChunk.length >= 20) && currentChunk.length > 0) {
       chunks.push(currentChunk);
       currentChunk = [item];
       currentLen = singleLine.length + 8;
@@ -213,7 +213,7 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
       const matchedIndices = new Set<number>();
       for (const line of lines) {
         const normalizedLine = normalizeDigits(line);
-        const match = normalizedLine.match(/^\s*\[\s*(\d+)\s*\]\s*(.+)$/);
+        const match = normalizedLine.match(/^\s*[\[\(]?\s*(\d+)\s*[\]\)\.\:-]\s*(.+)$/);
         if (match) {
           const idx = Number(match[1]);
           const tr = match[2].trim();
