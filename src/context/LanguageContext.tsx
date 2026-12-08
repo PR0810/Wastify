@@ -121,7 +121,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
 
   const t = (key: string): string => {
-    return TRANSLATIONS[language]?.[key] ?? TRANSLATIONS.en[key] ?? key;
+    if (language === 'hinglish') {
+      return TRANSLATIONS.hinglish?.[key] ?? TRANSLATIONS.en[key] ?? key;
+    }
+    return TRANSLATIONS.en[key] ?? key;
   };
 
   return (
