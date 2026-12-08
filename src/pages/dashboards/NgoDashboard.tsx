@@ -58,10 +58,12 @@ export function NgoDashboard() {
   // Category filter state for recyclables: 'matched' (default) vs 'all'
   const [categoryFilter, setCategoryFilter] = useState<'matched' | 'all'>('matched');
 
-  // NGO Categories Profile modal
+  // NGO Categories / Scrap Shop Price List modal
   const [showEditCategoriesModal, setShowEditCategoriesModal] = useState(false);
   const [editCategories, setEditCategories] = useState<string[]>([]);
   const [editAddress, setEditAddress] = useState('');
+  const [editShopName, setEditShopName] = useState('');
+  const [editRates, setEditRates] = useState<Record<string, number>>({});
   const [savingCategories, setSavingCategories] = useState(false);
 
   // Award Points to Citizen Modal state
@@ -95,6 +97,8 @@ export function NgoDashboard() {
     if (profile) {
       setEditCategories(extractNgoCategories(profile.address));
       setEditAddress(cleanNgoAddress(profile.address));
+      setEditShopName(extractShopName(profile.address));
+      setEditRates(extractShopRates(profile.address));
     }
   }, [profile]);
 
@@ -237,9 +241,9 @@ export function NgoDashboard() {
     setSavingCategories(true);
     const formatted = scrapShop
       ? formatScrapShopAddress({
-          shopName: shopName || profile.full_name || 'Scrap Shop',
+          shopName: editShopName.trim() || shopName || profile.full_name || 'Scrap Shop',
           categories: editCategories,
-          rates: shopRates,
+          rates: editRates,
           address: editAddress,
           location: shopLoc,
         })
@@ -427,7 +431,7 @@ export function NgoDashboard() {
             className="self-start sm:self-center shrink-0 rounded-xl bg-white border border-emerald-300 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-xs hover:bg-emerald-50 transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Edit Categories</span>
+            <span>{scrapShop ? 'Edit Categories & Prices' : 'Edit Categories'}</span>
           </button>
         </div>
       </div>
@@ -888,21 +892,41 @@ export function NgoDashboard() {
         </Modal>
       )}
 
-      {/* Edit Specialization Categories Modal */}
+      {/* Edit Specialization Categories / Price List Modal */}
       {showEditCategoriesModal && (
         <Modal
           open={showEditCategoriesModal}
           onClose={() => setShowEditCategoriesModal(false)}
-          title="Manage NGO / Scrap Dealer Specializations"
+          title={scrapShop ? 'Manage Scrap Shop Categories & Price List (₹/kg)' : 'Manage NGO / Scrap Dealer Specializations'}
         >
           <form onSubmit={handleSaveCategories} className="space-y-4">
+            {scrapShop && (
+              <div>
+                <label className="label">Shop Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editShopName}
+                  onChange={(e) => setEditShopName(e.target.value)}
+                  className="input"
+                  placeholder="e.g. Sharma Scrap Center"
+                />
+              </div>
+            )}
+
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="label mb-0">Select Categories You Collect ({editCategories.length})</label>
+                <label className="label mb-0">
+                  {scrapShop ? `Categories & Rates (${editCategories.length})` : `Select Categories You Collect (${editCategories.length})`}
+                </label>
                 <div className="flex gap-2 text-xs">
                   <button
                     type="button"
-                    onClick={() => setEditCategories(NGO_CATEGORIES.map(c => c.id))}
+                    onClick={() =>
+                      setEditCategories(
+                        (scrapShop ? NGO_CATEGORIES.filter((c) => c.id !== 'food') : NGO_CATEGORIES).map((c) => c.id)
+                      )
+                    }
                     className="text-emerald-700 font-bold hover:underline cursor-pointer"
                   >
                     Select All
@@ -917,32 +941,87 @@ export function NgoDashboard() {
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
-                {NGO_CATEGORIES.map((cat) => {
-                  const isSelected = editCategories.includes(cat.id);
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        if (isSelected) {
-                          setEditCategories(editCategories.filter(c => c !== cat.id));
-                        } else {
-                          setEditCategories([...editCategories, cat.id]);
-                        }
-                      }}
-                      className={`flex items-center gap-1.5 rounded-xl border p-2 text-left text-xs transition-all cursor-pointer ${
-                        isSelected
-                          ? 'border-emerald-600 bg-emerald-600 text-white font-bold shadow-xs'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      <span>{cat.icon}</span>
-                      <span className="truncate">{cat.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+
+              {scrapShop ? (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  {NGO_CATEGORIES.filter((c) => c.id !== 'food').map((cat) => {
+                    const isSelected = editCategories.includes(cat.id);
+                    return (
+                      <div
+                        key={cat.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          isSelected
+                            ? 'border-emerald-500 bg-emerald-50/40'
+                            : 'border-slate-200 bg-white opacity-80'
+                        }`}
+                      >
+                        <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {
+                              if (isSelected) {
+                                setEditCategories(editCategories.filter((c) => c !== cat.id));
+                              } else {
+                                setEditCategories([...editCategories, cat.id]);
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                          />
+                          <span>{cat.icon}</span>
+                          <span className="truncate font-semibold text-slate-800">{cat.label}</span>
+                        </label>
+                        {isSelected && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-xs font-bold text-emerald-700">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              value={editRates[cat.id] ?? cat.suggestedRate}
+                              onChange={(e) =>
+                                setEditRates((prev) => ({
+                                  ...prev,
+                                  [cat.id]: Math.max(0, Number(e.target.value) || 0),
+                                }))
+                              }
+                              className="w-16 rounded-lg border border-amber-300 bg-white px-2 py-1 text-right text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                            />
+                            <span className="text-[11px] text-slate-500 font-medium">/kg</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                  {NGO_CATEGORIES.map((cat) => {
+                    const isSelected = editCategories.includes(cat.id);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setEditCategories(editCategories.filter(c => c !== cat.id));
+                          } else {
+                            setEditCategories([...editCategories, cat.id]);
+                          }
+                        }}
+                        className={`flex items-center gap-1.5 rounded-xl border p-2 text-left text-xs transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-600 text-white font-bold shadow-xs'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span>{cat.icon}</span>
+                        <span className="truncate">{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div>
