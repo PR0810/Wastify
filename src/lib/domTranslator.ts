@@ -2,7 +2,6 @@ import type { LanguageCode } from '@/lib/translations';
 
 const GOOGLE_LANG_MAP: Partial<Record<LanguageCode, string>> = {
   hi: 'hi',
-  hinglish: 'hi',
   mr: 'mr',
   gu: 'gu',
   bn: 'bn',
@@ -82,7 +81,7 @@ function getLangCache(lang: string): Map<string, string> {
   if (!cache) {
     cache = new Map<string, string>();
     try {
-      const raw = localStorage.getItem(`wastify_tr_cache_${lang}`);
+      const raw = localStorage.getItem(`wastify_tr_cache_v2_${lang}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         for (const [k, v] of Object.entries(parsed)) {
@@ -100,7 +99,7 @@ function getLangCache(lang: string): Map<string, string> {
 function persistLangCache(lang: string, cache: Map<string, string>) {
   try {
     const entries = Array.from(cache.entries()).slice(-2000);
-    localStorage.setItem(`wastify_tr_cache_${lang}`, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(`wastify_tr_cache_v2_${lang}`, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore storage quota errors
   }
@@ -211,6 +210,7 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
       if (!translatedText) return;
 
       const lines = translatedText.split('\n');
+      const matchedIndices = new Set<number>();
       for (const line of lines) {
         const normalizedLine = normalizeDigits(line);
         const match = normalizedLine.match(/^\s*\[\s*(\d+)\s*\]\s*(.+)$/);
@@ -219,10 +219,35 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
           const tr = match[2].trim();
           const orig = chunk[idx];
           if (orig && tr) {
+            matchedIndices.add(idx);
             cache.set(orig, tr);
             result.set(orig, tr);
           }
         }
+      }
+
+      // Retry any unmatched items in this chunk (e.g., if a line marker was altered in Marathi)
+      const unmatched = chunk.filter((_, idx) => !matchedIndices.has(idx)).slice(0, 15);
+      if (unmatched.length > 0) {
+        await Promise.all(
+          unmatched.map(async (orig) => {
+            try {
+              const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
+                targetLang
+              )}&dt=t&q=${encodeURIComponent(orig)}`;
+              const res = await fetch(url);
+              if (!res.ok) return;
+              const data = (await res.json()) as Array<Array<[string, string]>>;
+              const tr = (data?.[0]?.map((s) => s[0] ?? '').join('') ?? '').trim();
+              if (tr) {
+                cache.set(orig, tr);
+                result.set(orig, tr);
+              }
+            } catch {
+              // ignore individual retry errors
+            }
+          })
+        );
       }
     })
   );
@@ -250,7 +275,7 @@ export function restoreOriginalDomText() {
 }
 
 export async function translateDomToLanguage(lang: LanguageCode) {
-  if (lang === 'en') {
+  if (lang === 'en' || lang === 'hinglish') {
     restoreOriginalDomText();
     return;
   }
@@ -297,9 +322,8 @@ export async function translateDomToLanguage(lang: LanguageCode) {
   isApplyingTranslations = true;
   try {
     for (const item of nodesToTranslate) {
-      const rawTr = translations.get(item.trimmed);
-      if (rawTr) {
-        const tr = lang === 'hinglish' ? devanagariToHinglish(rawTr) : rawTr;
+      const tr = translations.get(item.trimmed);
+      if (tr) {
         const nextVal = `${item.leading}${tr}${item.trailing}`;
         if (item.node.nodeValue !== nextVal) {
           lastWrittenMap.set(item.node, nextVal);

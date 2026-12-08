@@ -48,7 +48,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       // ignore storage errors
     }
 
-    if (nextLang === 'en') {
+    if (nextLang === 'en' || nextLang === 'hinglish') {
       restoreOriginalDomText();
       setLanguageState(nextLang);
       setIsTranslating(false);
@@ -72,7 +72,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = language === 'hinglish' ? 'hi' : language;
 
-    if (language === 'en') {
+    if (language === 'en' || language === 'hinglish') {
       restoreOriginalDomText();
       return;
     }
@@ -121,6 +121,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
 
   const t = (key: string): string => {
+    if (language === 'hinglish') {
+      return TRANSLATIONS.hinglish?.[key] ?? TRANSLATIONS.en[key] ?? key;
+    }
     return TRANSLATIONS.en[key] ?? key;
   };
 
