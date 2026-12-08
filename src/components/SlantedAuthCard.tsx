@@ -11,6 +11,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { ROLES } from '@/lib/constants';
 import { NGO_CATEGORIES } from '@/lib/ngoCategories';
 import type { Profile } from '@/lib/supabase';
@@ -23,6 +25,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
   const navigate = useNavigate();
   const location = useLocation();
   const { signIn, signUp } = useAuth();
+  const { t } = useLanguage();
 
   const [isSignUp, setIsSignUp] = useState(initialMode === 'signup');
 
@@ -140,13 +143,14 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
       </div>
 
       {/* Top bar */}
-      <div className="relative z-20 w-full max-w-[880px] mb-4 flex items-center justify-between">
+      <div className="relative z-20 w-full max-w-[880px] mb-4 flex items-center justify-between gap-2">
+        <LanguageSwitcher />
         <Link
           to="/"
           className="group inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-800/80 px-4 py-1.5 text-xs font-semibold text-slate-300 backdrop-blur-md transition-all hover:border-emerald-500 hover:text-white"
         >
           <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-          Back to Home
+          {t('auth.backHome')}
         </Link>
 
 
@@ -173,8 +177,8 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
                 alt="Wastify"
                 className="h-8 w-auto object-contain mb-3"
               />
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Login</h2>
-              <p className="text-xs text-slate-500 mt-1">Please enter your credentials to login</p>
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">{t('nav.signIn')}</h2>
+              <p className="text-xs text-slate-500 mt-1">{t('auth.signInSub')}</p>
             </div>
 
             {loginError && (
@@ -187,7 +191,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Email Address
+                  {t('auth.email')}
                 </label>
                 <div className="relative">
                   <input
@@ -468,7 +472,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
               {/* Email */}
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Email Address
+                  {t('auth.email')}
                 </label>
                 <div className="relative">
                   <input

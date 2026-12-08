@@ -6,9 +6,11 @@ import { Modal } from '@/components/ui/Modal';
 import { StatCard, PageHeader, Section } from '@/components/ui/StatCard';
 import { Spinner, EmptyState } from '@/components/ui/Spinner';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { supabase, type WasteReport, type RecyclableListing, type SurplusFood, type Certificate, type VehicleLocation, type Profile } from '@/lib/supabase';
 import { WASTE_TYPES, REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
+import { CitizenChatbot, type ChatbotAction } from '@/components/CitizenChatbot';
 import { generateOtp, extractFoodOtp, cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
 import {
   NGO_CATEGORIES,
@@ -21,6 +23,7 @@ import {
 
 export function CitizenDashboard() {
   const { profile } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'overview' | 'tracking' | 'reports' | 'recyclable' | 'food'>('overview');
 
@@ -161,13 +164,13 @@ export function CitizenDashboard() {
           
           <div className="relative z-10">
             <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-emerald-100 backdrop-blur-md mb-3">
-              <span>🌱 Wastify Citizen Dashboard</span>
+              <span>🌱 {t('citizen.heroBadge')}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              Welcome, {profile.full_name || 'Citizen'}!
+              {t('citizen.greeting')}, {profile.full_name || 'Citizen'}!
             </h1>
             <p className="mt-2 text-sm text-emerald-100/90 max-w-xl leading-relaxed">
-              Report roadside waste, list recyclables, learn waste segregation, or donate clean surplus food to community shelters.
+              {t('citizen.heroSub')}
             </p>
           </div>
 
@@ -213,8 +216,8 @@ export function CitizenDashboard() {
                 <BookOpen className="h-6 w-6" />
               </div>
               <div>
-                <h3 className="font-extrabold text-base leading-tight">Eco Learning Hub</h3>
-                <p className="text-xs text-indigo-200 mt-0.5">Interactive Waste Lessons</p>
+                <h3 className="font-extrabold text-base leading-tight">{t('citizen.ecoHub')}</h3>
+                <p className="text-xs text-indigo-200 mt-0.5">{t('citizen.ecoSub')}</p>
               </div>
             </div>
 
@@ -237,7 +240,7 @@ export function CitizenDashboard() {
             onClick={() => navigate('/app/learning')}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-white/15 border border-white/25 py-2.5 text-xs font-bold text-white backdrop-blur-md transition-all hover:bg-white/25 active:scale-95 cursor-pointer"
           >
-            <span>Continue Learning</span>
+            <span>{t('citizen.continueLearning')}</span>
             <span>→</span>
           </button>
         </div>
@@ -245,11 +248,11 @@ export function CitizenDashboard() {
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard icon={AlertCircle} label="Pending Reports" value={pendingReports} color="amber" />
-        <StatCard icon={CheckCircle2} label="Resolved Reports" value={resolvedReports} color="green" />
-        <StatCard icon={Coins} label="Waste Sold / Listed" value={recyclables.length} color="teal" />
-        <StatCard icon={Truck} label="Active Trucks" value={vehicles.length} color="blue" />
-        <StatCard icon={Trophy} label="Reward Points" value={totalCitizenPoints} color="amber" />
+        <StatCard icon={AlertCircle} label={t('citizen.pendingReports')} value={pendingReports} color="amber" />
+        <StatCard icon={CheckCircle2} label={t('citizen.resolvedReports')} value={resolvedReports} color="green" />
+        <StatCard icon={Coins} label={t('citizen.wasteSold')} value={recyclables.length} color="teal" />
+        <StatCard icon={Truck} label={t('citizen.activeTrucks')} value={vehicles.length} color="blue" />
+        <StatCard icon={Trophy} label={t('citizen.rewardPoints')} value={totalCitizenPoints} color="amber" />
       </div>
 
       {/* Quick Actions */}
@@ -355,11 +358,11 @@ export function CitizenDashboard() {
       {/* Tabs */}
       <div className="mt-8 flex gap-1 border-b border-slate-200 overflow-x-auto">
         {[
-          { id: 'overview', label: 'Overview' },
-          { id: 'tracking', label: '🚚 Track Driver (Live Tracking)' },
-          { id: 'reports', label: 'My Reports' },
-          { id: 'recyclable', label: '💰 Sell Waste (Recyclables)' },
-          { id: 'food', label: 'Surplus Food' },
+          { id: 'overview', label: t('nav.overview') },
+          { id: 'tracking', label: `🚚 ${t('citizen.trackDriver')}` },
+          { id: 'reports', label: t('nav.myReports') },
+          { id: 'recyclable', label: `💰 ${t('nav.sellWaste')}` },
+          { id: 'food', label: t('nav.surplusFood') },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -598,6 +601,34 @@ export function CitizenDashboard() {
       <ReportWasteModal open={showReportModal} onClose={() => setShowReportModal(false)} userId={profile.id} onCreated={loadData} />
       <RecyclableModal open={showRecyclableModal} onClose={() => setShowRecyclableModal(false)} userId={profile.id} onCreated={loadData} />
       <SurplusFoodModal open={showFoodModal} onClose={() => setShowFoodModal(false)} userId={profile.id} onCreated={loadData} />
+
+      {/* Citizen AI Chatbot */}
+      <CitizenChatbot
+        citizenName={profile.full_name || 'Citizen'}
+        vehicles={vehicles}
+        userLocation={userLocation}
+        reports={reports}
+        totalPoints={totalCitizenPoints}
+        onAction={(action: ChatbotAction) => {
+          switch (action) {
+            case 'open-report':
+              setShowReportModal(true);
+              break;
+            case 'open-recyclable':
+              setShowRecyclableModal(true);
+              break;
+            case 'open-food':
+              setShowFoodModal(true);
+              break;
+            case 'open-tracking':
+              setActiveTab('tracking');
+              break;
+            case 'open-learning':
+              navigate('/app/learning');
+              break;
+          }
+        }}
+      />
     </DashboardLayout>
   );
 }

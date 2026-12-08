@@ -1,0 +1,119 @@
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
+import { TRANSLATIONS, SUPPORTED_LANGUAGES, type LanguageCode } from '@/lib/translations';
+import {
+  translateDomToLanguage,
+  restoreOriginalDomText,
+  isOurTranslationMutation,
+} from '@/lib/domTranslator';
+
+interface LanguageContextType {
+  language: LanguageCode;
+  setLanguage: (lang: LanguageCode) => void;
+  t: (key: string) => string;
+  isTranslating: boolean;
+}
+
+const LanguageContext = createContext<LanguageContextType>({
+  language: 'en',
+  setLanguage: () => {},
+  t: (key) => TRANSLATIONS.en[key] ?? key,
+  isTranslating: false,
+});
+
+const STORAGE_KEY = 'wastify_language';
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [language, setLanguageState] = useState<LanguageCode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) as LanguageCode | null;
+      if (saved && SUPPORTED_LANGUAGES.some((l) => l.code === saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'en';
+  });
+  const [isTranslating, setIsTranslating] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  const setLanguage = (lang: LanguageCode) => {
+    setLanguageState(lang);
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = language === 'hinglish' ? 'hi' : language;
+
+    if (language === 'en' || language === 'hinglish') {
+      restoreOriginalDomText();
+      setIsTranslating(false);
+      return;
+    }
+
+    let cancelled = false;
+    const runTranslation = async () => {
+      setIsTranslating(true);
+      try {
+        await translateDomToLanguage(language);
+      } finally {
+        if (!cancelled) setIsTranslating(false);
+      }
+    };
+
+    // Initial pass after React commits
+    const initTimer = window.setTimeout(() => {
+      void runTranslation();
+    }, 60);
+
+    // Watch for route changes, tab switches, modals, and async Supabase data
+    const observer = new MutationObserver((mutations) => {
+      const hasExternalChange = mutations.some((m) => {
+        if (m.type === 'characterData' && m.target.nodeType === Node.TEXT_NODE) {
+          return !isOurTranslationMutation(m.target as Text);
+        }
+        return m.addedNodes.length > 0;
+      });
+
+      if (!hasExternalChange) return;
+
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        if (!cancelled) {
+          void translateDomToLanguage(language);
+        }
+      }, 150);
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initTimer);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      observer.disconnect();
+    };
+  }, [language]);
+
+  const t = (key: string): string => {
+    return TRANSLATIONS[language]?.[key] ?? TRANSLATIONS.en[key] ?? key;
+  };
+
+  return (
+    <LanguageContext.Provider value={{ language, setLanguage, t, isTranslating }}>
+      {children}
+    </LanguageContext.Provider>
+  );
+}
+
+export function useLanguage() {
+  return useContext(LanguageContext);
+}

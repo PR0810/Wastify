@@ -24,6 +24,8 @@ import {
   Clock,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getRoleInfo } from '@/lib/constants';
 
 export type NavItem = {
@@ -44,6 +46,7 @@ export function DashboardLayout({
   navItems?: NavItem[];
 }) {
   const { profile, signOut } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -73,22 +76,22 @@ export function DashboardLayout({
     if (role === 'citizen') {
       return [
         {
-          label: 'Dashboard',
+          label: t('nav.dashboard'),
           path: '/app',
           icon: <LayoutDashboard className="h-5 w-5 text-indigo-500" />,
         },
         {
-          label: 'Learn',
+          label: t('nav.learn'),
           path: '/app/learning',
           icon: <BookOpen className="h-5 w-5 text-emerald-500" />,
         },
         {
-          label: 'Games',
+          label: t('nav.games'),
           path: '/app/learning?view=games',
           icon: <Gamepad2 className="h-5 w-5 text-purple-500" />,
         },
         {
-          label: 'Report Waste',
+          label: t('nav.reportWaste'),
           path: '#report',
           icon: <AlertTriangle className="h-5 w-5 text-white" />,
           isAction: true,
@@ -96,7 +99,7 @@ export function DashboardLayout({
           variant: 'danger',
         },
         {
-          label: 'Donate Food',
+          label: t('nav.donateFood'),
           path: '#food',
           icon: <Utensils className="h-5 w-5 text-orange-500" />,
           isAction: true,
@@ -368,7 +371,7 @@ export function DashboardLayout({
               className="flex w-full items-center gap-3.5 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700 transition-all hover:bg-slate-100 hover:text-slate-900 active:scale-[0.99] cursor-pointer"
             >
               <User className="h-5 w-5 text-teal-600" />
-              <span>Profile</span>
+              <span>{t('nav.profile')}</span>
             </button>
           </nav>
         </div>
@@ -393,7 +396,7 @@ export function DashboardLayout({
             className="flex w-full items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
+            <span>{t('nav.signOut')}</span>
           </button>
         </div>
       </aside>
@@ -419,13 +422,21 @@ export function DashboardLayout({
             <Menu className="h-5 w-5" />
           </button>
           <img src="/wastify-logo.png" alt="Wastify" className="h-7 w-auto object-contain" />
-          <div
-            onClick={() => setProfileModalOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white cursor-pointer"
-          >
-            <RoleIcon className="h-4 w-4" />
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <div
+              onClick={() => setProfileModalOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white cursor-pointer"
+            >
+              <RoleIcon className="h-4 w-4" />
+            </div>
           </div>
         </header>
+
+        {/* Desktop Top Utility Bar */}
+        <div className="hidden lg:flex items-center justify-end px-8 pt-4 pb-0">
+          <LanguageSwitcher />
+        </div>
 
         {/* Main Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8">

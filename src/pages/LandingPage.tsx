@@ -7,11 +7,14 @@ import {
   Sparkles, Heart, Award,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { supabase } from '@/lib/supabase';
 
 export function LandingPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
+  const { t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [contactSent, setContactSent] = useState(false);
   const [contactLoading, setContactLoading] = useState(false);
@@ -100,12 +103,11 @@ export function LandingPage() {
   }
 
   const navLinks = [
-    { label: 'Features', href: '#features' },
-    { label: 'How It Works', href: '#how-it-works' },
-    { label: 'Learn', href: '#learn' },
-    { label: 'Marketplace', href: '#marketplace' },
-    // About Us link removed per user request
-    { label: 'Contact', href: '#contact' },
+    { label: t('nav.features'), href: '#features' },
+    { label: t('nav.howItWorks'), href: '#how-it-works' },
+    { label: t('nav.learn'), href: '#learn' },
+    { label: t('nav.marketplace'), href: '#marketplace' },
+    { label: t('nav.contact'), href: '#contact' },
   ];
 
   const howItWorks = [
@@ -185,22 +187,26 @@ export function LandingPage() {
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
+            <LanguageSwitcher />
             {session ? (
               <button onClick={() => navigate('/app')} className="btn-primary text-sm">
                 Dashboard <ArrowRight className="h-4 w-4" />
               </button>
             ) : (
               <>
-                <Link to="/signin" className="btn-secondary text-sm">Login</Link>
-                <Link to="/signup" className="btn-primary text-sm">Sign Up</Link>
+                <Link to="/signin" className="btn-secondary text-sm">{t('nav.signIn')}</Link>
+                <Link to="/signup" className="btn-primary text-sm">{t('nav.getStarted')}</Link>
               </>
             )}
           </div>
 
           {/* Mobile hamburger */}
-          <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 md:hidden">
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
+          <div className="flex items-center gap-2 md:hidden">
+            <LanguageSwitcher compact />
+            <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="rounded-lg p-2 text-slate-700 hover:bg-slate-100">
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
 
         {/* Mobile menu */}
@@ -233,20 +239,20 @@ export function LandingPage() {
             <div className="text-center lg:text-left">
               <div className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-emerald-50 backdrop-blur-sm">
                 <Sparkles className="h-3.5 w-3.5" />
-                Smart Waste Management Platform
+                {t('landing.badge')}
               </div>
               <h1 className="text-4xl font-bold leading-tight tracking-tight text-white sm:text-5xl lg:text-6xl">
-                Waste sorted.<br />Future secured.
+                {t('landing.heroTitle1')}<br />{t('landing.heroTitle2')}
               </h1>
               <p className="mx-auto mt-6 max-w-xl text-lg text-emerald-50 lg:mx-0">
-                Connecting citizens, drivers, administrators, and NGO partners to manage waste efficiently — from segregation and collection to recycling, food rescue, and education.
+                {t('landing.heroSubtitle')}
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row lg:justify-start">
                 <Link to="/signup" className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3 text-base font-semibold text-emerald-700 shadow-lg transition-transform hover:scale-105 active:scale-100">
-                  Get Started <ArrowRight className="h-5 w-5" />
+                  {t('landing.startFree')} <ArrowRight className="h-5 w-5" />
                 </Link>
                 <button onClick={() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })} className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 text-base font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/20">
-                  <Play className="h-5 w-5" /> Watch Demo
+                  <Play className="h-5 w-5" /> {t('landing.watchDemo')}
                 </button>
               </div>
             </div>
