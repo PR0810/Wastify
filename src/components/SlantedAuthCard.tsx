@@ -9,12 +9,14 @@ import {
   EyeOff,
   Calendar,
   Sparkles,
+  MapPin,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { ROLES } from '@/lib/constants';
-import { NGO_CATEGORIES } from '@/lib/ngoCategories';
+import { NGO_CATEGORIES, formatScrapShopAddress } from '@/lib/ngoCategories';
 import type { Profile } from '@/lib/supabase';
 
 interface SlantedAuthCardProps {
@@ -47,6 +49,17 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [role, setRole] = useState<Profile['role']>('citizen');
+  const [accountType, setAccountType] = useState<'citizen' | 'ngo' | 'scrap_shop' | 'driver'>('citizen');
+  const [shopName, setShopName] = useState('');
+  const [shopLocation, setShopLocation] = useState('');
+  const [detectingShopLoc, setDetectingShopLoc] = useState(false);
+  const [shopRates, setShopRates] = useState<Record<string, number>>(() => {
+    const defaults: Record<string, number> = {};
+    NGO_CATEGORIES.forEach((c) => {
+      defaults[c.id] = c.suggestedRate;
+    });
+    return defaults;
+  });
   const [age, setAge] = useState('');
   const [ngoCategories, setNgoCategories] = useState<string[]>(['plastic', 'paper', 'scrap shop and dealer']);
   const [ngoAddress, setNgoAddress] = useState('');
@@ -81,6 +94,41 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
     }
   }
 
+  function handleDetectShopLocation() {
+    if (!navigator.geolocation) {
+      setSignupError('GPS is not supported on this browser.');
+      return;
+    }
+    setDetectingShopLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
+            { headers: { 'Accept-Language': 'en' } }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const shortAddr = data.display_name ? String(data.display_name).split(',').slice(0, 3).join(',') : '';
+            setShopLocation(`${shortAddr || 'GPS'} (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+          } else {
+            setShopLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+          }
+        } catch {
+          setShopLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        }
+        setDetectingShopLoc(false);
+      },
+      () => {
+        setDetectingShopLoc(false);
+        setSignupError('Could not detect GPS location. Please enter your shop location manually.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
   // Handle Sign Up
   async function handleSignUpSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -91,17 +139,43 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
       return;
     }
 
-    const ageNum = role === 'citizen' ? parseInt(age) : undefined;
-    if (role === 'citizen' && (!ageNum || ageNum < 1 || ageNum > 120)) {
+    const ageNum = accountType === 'citizen' ? parseInt(age) : undefined;
+    if (accountType === 'citizen' && (!ageNum || ageNum < 1 || ageNum > 120)) {
       setSignupError('Please enter a valid age (1-120).');
       return;
     }
 
     setSignupLoading(true);
-    if (role === 'ngo' && ngoCategories.length === 0) {
-      setSignupError('Please select at least one waste category that your NGO or Scrap Shop collects/purchases.');
+    if ((accountType === 'ngo' || accountType === 'scrap_shop') && ngoCategories.length === 0) {
+      setSignupError('Please select at least one waste category.');
       return;
     }
+    if (accountType === 'scrap_shop') {
+      if (!shopName.trim()) {
+        setSignupError('Please enter your Scrap Shop Name.');
+        return;
+      }
+      if (!ngoPhone.trim()) {
+        setSignupError('Please enter your Mobile Number.');
+        return;
+      }
+      if (!ngoAddress.trim()) {
+        setSignupError('Please enter your Shop Address.');
+        return;
+      }
+    }
+    const finalAddress =
+      accountType === 'scrap_shop'
+        ? formatScrapShopAddress({
+            shopName,
+            categories: ngoCategories,
+            rates: shopRates,
+            address: ngoAddress,
+            location: shopLocation,
+          })
+        : accountType === 'ngo'
+          ? ngoAddress
+          : undefined;
 
     setSignupLoading(true);
     const { error } = await signUp(
@@ -110,9 +184,9 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
       fullName,
       role,
       ageNum,
-      role === 'ngo' ? ngoCategories : undefined,
-      role === 'ngo' ? ngoAddress : undefined,
-      role === 'ngo' ? ngoPhone : undefined
+      accountType === 'ngo' || accountType === 'scrap_shop' ? ngoCategories : undefined,
+      finalAddress,
+      accountType === 'ngo' || accountType === 'scrap_shop' ? ngoPhone : undefined
     );
     setSignupLoading(false);
     if (error) {
@@ -321,18 +395,22 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
                   Account Type
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    { id: 'citizen', label: 'Citizen', icon: '👤' },
-                    { id: 'ngo', label: 'NGO / Scrap Dealer', icon: '🏪' },
-                    { id: 'driver', label: 'Driver', icon: '🚛' },
+                    { id: 'citizen', label: 'Citizen', icon: '👤', dbRole: 'citizen' },
+                    { id: 'ngo', label: 'NGO / Recycler', icon: '🤝', dbRole: 'ngo' },
+                    { id: 'scrap_shop', label: 'Scrap Shop', icon: '🏪', dbRole: 'ngo' },
+                    { id: 'driver', label: 'Driver', icon: '🚛', dbRole: 'driver' },
                   ].map((r) => (
                     <button
                       key={r.id}
                       type="button"
-                      onClick={() => setRole(r.id as Profile['role'])}
+                      onClick={() => {
+                        setAccountType(r.id as typeof accountType);
+                        setRole(r.dbRole as Profile['role']);
+                      }}
                       className={`rounded-xl border py-1.5 px-2 text-[10px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
-                        role === r.id
+                        accountType === r.id
                           ? 'border-emerald-600 bg-emerald-50 text-emerald-800 shadow-xs ring-1 ring-emerald-500'
                           : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
                       }`}
@@ -345,7 +423,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
               </div>
 
               {/* NGO / Scrap Dealer Categories Selection */}
-              {role === 'ngo' && (
+              {accountType === 'ngo' && (
                 <div className="rounded-xl border border-emerald-400 bg-emerald-50/60 p-2.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-950">
@@ -430,7 +508,149 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
 
 
               {/* Age field for Citizen */}
-              {role === 'citizen' && (
+              {/* Scrap Shop Registration Box */}
+              {accountType === 'scrap_shop' && (
+                <div className="rounded-xl border border-amber-400 bg-amber-50/60 p-2.5 space-y-2 max-h-56 overflow-y-auto pr-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-950">
+                      🏪 Scrap Shop Details & Price List
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNgoCategories(NGO_CATEGORIES.filter((c) => c.id !== 'food').map((c) => c.id))}
+                      className="text-[10px] font-bold text-amber-800 hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-700 mb-0.5">
+                        Shop Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={shopName}
+                        onChange={(e) => setShopName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none"
+                        placeholder="e.g. Sharma Scrap Center"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-700 mb-0.5">
+                        Mobile Number *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={ngoPhone}
+                        onChange={(e) => setNgoPhone(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none"
+                        placeholder="e.g. +91 9876543210"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-700 mb-0.5">
+                      Shop Address *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ngoAddress}
+                      onChange={(e) => setNgoAddress(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none"
+                      placeholder="e.g. Shop 12, Main Market Road, Ward 5"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-700 mb-0.5">
+                      Shop Location (GPS / Area)
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={shopLocation}
+                        onChange={(e) => setShopLocation(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-600 focus:outline-none"
+                        placeholder="Click GPS or type area/city"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleDetectShopLocation}
+                        disabled={detectingShopLoc}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-amber-700 disabled:opacity-60 cursor-pointer shrink-0"
+                      >
+                        {detectingShopLoc ? <Loader2 className="h-3 w-3 animate-spin" /> : <MapPin className="h-3 w-3" />}
+                        <span>GPS</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                      Waste Categories & Price List (₹/kg) *
+                    </label>
+                    <div className="space-y-1">
+                      {NGO_CATEGORIES.filter((c) => c.id !== 'food').map((cat) => {
+                        const isSelected = ngoCategories.includes(cat.id);
+                        return (
+                          <div
+                            key={cat.id}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] ${
+                              isSelected
+                                ? 'border-amber-500 bg-white'
+                                : 'border-slate-200 bg-slate-50/70 opacity-80'
+                            }`}
+                          >
+                            <label className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => {
+                                  if (isSelected) {
+                                    setNgoCategories(ngoCategories.filter((c) => c !== cat.id));
+                                  } else {
+                                    setNgoCategories([...ngoCategories, cat.id]);
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                              />
+                              <span>{cat.icon}</span>
+                              <span className="truncate font-semibold text-slate-800">{cat.label}</span>
+                            </label>
+                            {isSelected && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-[10px] font-bold text-emerald-700">₹</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={shopRates[cat.id] ?? cat.suggestedRate}
+                                  onChange={(e) =>
+                                    setShopRates((prev) => ({
+                                      ...prev,
+                                      [cat.id]: Math.max(0, Number(e.target.value) || 0),
+                                    }))
+                                  }
+                                  className="w-14 rounded border border-amber-300 bg-amber-50/40 px-1.5 py-0.5 text-right text-[10px] font-bold text-slate-900 focus:border-amber-600 focus:outline-none"
+                                />
+                                <span className="text-[9px] text-slate-500 font-medium">/kg</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {accountType === 'citizen' && (
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-800 mb-1">
                     Learner Age
@@ -454,7 +674,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
               {/* Full Name */}
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                  Full Name
+                  {accountType === 'scrap_shop' ? 'Owner Name' : 'Full Name'}
                 </label>
                 <div className="relative">
                   <input

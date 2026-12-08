@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, type Profile } from '@/lib/supabase';
-import { formatNgoAddress } from '@/lib/ngoCategories';
+import { formatNgoAddress, isScrapShop } from '@/lib/ngoCategories';
 
 type AuthContextType = {
   session: Session | null;
@@ -104,9 +104,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     address?: string,
     phone?: string
   ) {
-    const formattedAddress = role === 'ngo' && categories && categories.length > 0
-      ? formatNgoAddress(categories, address || '')
-      : (address || '');
+    const formattedAddress =
+      role === 'ngo' && address && isScrapShop(address)
+        ? address
+        : role === 'ngo' && categories && categories.length > 0
+          ? formatNgoAddress(categories, address || '')
+          : (address || '');
 
     const { data: signUpData, error } = await supabase.auth.signUp({
       email,

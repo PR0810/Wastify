@@ -40,6 +40,11 @@ import {
   extractListingPoints,
   formatListingDescription,
   cleanListingDescription,
+  isScrapShop,
+  extractShopName,
+  extractShopRates,
+  extractShopLocation,
+  formatScrapShopAddress,
 } from '@/lib/ngoCategories';
 
 export function NgoDashboard() {
@@ -78,8 +83,12 @@ export function NgoDashboard() {
   const [proofUploading, setProofUploading] = useState(false);
   const [proofSubmitting, setProofSubmitting] = useState(false);
 
-  // Extract NGO categories registered in address or fallback
+  // Extract NGO / Scrap Shop details registered in address
   const myCategories = extractNgoCategories(profile?.address);
+  const scrapShop = isScrapShop(profile?.address);
+  const shopName = extractShopName(profile?.address);
+  const shopRates = extractShopRates(profile?.address);
+  const shopLoc = extractShopLocation(profile?.address);
 
   useEffect(() => {
     if (profile) {
@@ -196,7 +205,15 @@ export function NgoDashboard() {
     e.preventDefault();
     if (!profile) return;
     setSavingCategories(true);
-    const formatted = formatNgoAddress(editCategories, editAddress);
+    const formatted = scrapShop
+      ? formatScrapShopAddress({
+          shopName: shopName || profile.full_name || 'Scrap Shop',
+          categories: editCategories,
+          rates: shopRates,
+          address: editAddress,
+          location: shopLoc,
+        })
+      : formatNgoAddress(editCategories, editAddress);
     await supabase.from('profiles').update({ address: formatted }).eq('id', profile.id);
     await refreshProfile();
     setSavingCategories(false);
@@ -324,8 +341,16 @@ export function NgoDashboard() {
   return (
     <DashboardLayout>
       <PageHeader
-        title={`NGO / Scrap Dealer: ${profile.full_name || 'Partner'}`}
-        subtitle="Collect citizen recyclable waste, purchase scrap materials, and award reward points."
+        title={
+          scrapShop
+            ? `🏪 ${shopName || 'Scrap Shop'} (Owner: ${profile.full_name || 'Partner'})`
+            : `NGO / Scrap Dealer: ${profile.full_name || 'Partner'}`
+        }
+        subtitle={
+          scrapShop
+            ? `Address: ${cleanNgoAddress(profile.address) || 'N/A'}${shopLoc ? ` • Location: ${shopLoc}` : ''}`
+            : 'Collect citizen recyclable waste, purchase scrap materials, and award reward points.'
+        }
       />
 
       {/* Specialization Categories Card */}
@@ -337,7 +362,9 @@ export function NgoDashboard() {
                 <Building2 className="h-4 w-4" />
               </span>
               <h3 className="text-sm font-bold text-emerald-950">
-                Registered Waste Specializations ({myCategories.length})
+                {scrapShop
+                  ? `Scrap Shop Categories & Price List (${myCategories.length})`
+                  : `Registered Waste Specializations (${myCategories.length})`}
               </h3>
             </div>
             <p className="text-xs text-emerald-800 mt-1 leading-snug">
@@ -346,6 +373,7 @@ export function NgoDashboard() {
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {myCategories.map((catId) => {
                 const catObj = NGO_CATEGORIES.find(c => c.id === catId);
+                const rate = shopRates[catId];
                 return (
                   <span
                     key={catId}
@@ -353,6 +381,11 @@ export function NgoDashboard() {
                   >
                     <span>{catObj?.icon || '♻️'}</span>
                     <span>{catObj?.label || catId}</span>
+                    {scrapShop && rate !== undefined && (
+                      <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                        ₹{rate}/kg
+                      </span>
+                    )}
                   </span>
                 );
               })}

@@ -48,11 +48,70 @@ export function formatNgoAddress(categories: string[], address: string = ''): st
 }
 
 /**
- * Removes category metadata tag from address
+ * Removes category and scrap shop metadata tags from address
  */
 export function cleanNgoAddress(addressOrText: string | null | undefined): string {
   if (!addressOrText) return '';
-  return addressOrText.replace(/\[Categories:\s*[^\]]+\]/gi, '').trim();
+  return addressOrText
+    .replace(/\[SCRAP_SHOP\]/gi, '')
+    .replace(/\[Shop:\s*[^\]]+\]/gi, '')
+    .replace(/\[Rates:\s*[^\]]+\]/gi, '')
+    .replace(/\[Loc:\s*[^\]]+\]/gi, '')
+    .replace(/\[Categories:\s*[^\]]+\]/gi, '')
+    .trim();
+}
+
+export function isScrapShop(addressOrText: string | null | undefined): boolean {
+  if (!addressOrText) return false;
+  return /\[SCRAP_SHOP\]/i.test(addressOrText) || /\[Shop:\s*[^\]]+\]/i.test(addressOrText);
+}
+
+export function extractShopName(addressOrText: string | null | undefined): string {
+  if (!addressOrText) return '';
+  const match = addressOrText.match(/\[Shop:\s*([^\]]+)\]/i);
+  return match ? match[1].trim() : '';
+}
+
+export function extractShopRates(addressOrText: string | null | undefined): Record<string, number> {
+  const rates: Record<string, number> = {};
+  if (!addressOrText) return rates;
+  const match = addressOrText.match(/\[Rates:\s*([^\]]+)\]/i);
+  if (!match) return rates;
+  for (const pair of match[1].split(',')) {
+    const [k, v] = pair.split('=').map((s) => s.trim());
+    const num = Number(v);
+    if (k && !Number.isNaN(num) && num >= 0) {
+      rates[k.toLowerCase()] = num;
+    }
+  }
+  return rates;
+}
+
+export function extractShopLocation(addressOrText: string | null | undefined): string {
+  if (!addressOrText) return '';
+  const match = addressOrText.match(/\[Loc:\s*([^\]]+)\]/i);
+  return match ? match[1].trim() : '';
+}
+
+export function formatScrapShopAddress(params: {
+  shopName: string;
+  categories: string[];
+  rates: Record<string, number>;
+  address: string;
+  location?: string;
+}): string {
+  const ratePairs = params.categories
+    .map((cat) => `${cat}=${params.rates[cat] ?? NGO_CATEGORIES.find((c) => c.id === cat)?.suggestedRate ?? 10}`)
+    .join(',');
+  const parts = [
+    '[SCRAP_SHOP]',
+    `[Shop: ${params.shopName.trim()}]`,
+    `[Rates: ${ratePairs}]`,
+    params.location?.trim() ? `[Loc: ${params.location.trim()}]` : '',
+    `[Categories: ${params.categories.join(', ')}]`,
+    cleanNgoAddress(params.address),
+  ].filter(Boolean);
+  return parts.join(' ');
 }
 
 /**
