@@ -37,13 +37,35 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   });
   const [isTranslating, setIsTranslating] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const switchIdRef = useRef(0);
 
-  const setLanguage = (lang: LanguageCode) => {
-    setLanguageState(lang);
+  const setLanguage = async (nextLang: LanguageCode) => {
+    const switchId = ++switchIdRef.current;
+
     try {
-      localStorage.setItem(STORAGE_KEY, lang);
+      localStorage.setItem(STORAGE_KEY, nextLang);
     } catch {
       // ignore storage errors
+    }
+
+    if (nextLang === 'en' || nextLang === 'hinglish') {
+      restoreOriginalDomText();
+      setLanguageState(nextLang);
+      setIsTranslating(false);
+      return;
+    }
+
+    // Pre-fetch & apply DOM translations atomically with React language state
+    // so t() labels and DOM text flip together in a single frame
+    setIsTranslating(true);
+    try {
+      await translateDomToLanguage(nextLang);
+      if (switchId !== switchIdRef.current) return;
+      setLanguageState(nextLang);
+    } finally {
+      if (switchId === switchIdRef.current) {
+        setIsTranslating(false);
+      }
     }
   };
 
@@ -52,23 +74,15 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
     if (language === 'en' || language === 'hinglish') {
       restoreOriginalDomText();
-      setIsTranslating(false);
       return;
     }
 
     let cancelled = false;
-    const runTranslation = async () => {
-      setIsTranslating(true);
-      try {
-        await translateDomToLanguage(language);
-      } finally {
-        if (!cancelled) setIsTranslating(false);
-      }
-    };
-
-    // Initial pass right after React commits this frame
+    // Ensure any newly rendered t() text or initial mount on reload is also translated
     const rafId = window.requestAnimationFrame(() => {
-      void runTranslation();
+      if (!cancelled) {
+        void translateDomToLanguage(language);
+      }
     });
 
     // Watch for route changes, tab switches, modals, and async Supabase data
