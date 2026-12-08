@@ -158,15 +158,31 @@ export function extractListingCategory(listing: { waste_type?: string; descripti
 }
 
 /**
- * Formats recyclable listing description with category and optional points
+ * Formats recyclable listing description with category and optional points/scrap-shop metadata
  */
-export function formatListingDescription(category: string, description: string = '', points?: number): string {
-  const clean = cleanListingDescription(description);
-  let res = `[Category: ${category}]`;
-  if (points && points > 0) {
-    res += ` [Points: ${points}]`;
+export function formatListingDescription(
+  category: string,
+  description: string = '',
+  points?: number,
+  extra?: {
+    mode?: 'ngo' | 'scrap_shop';
+    targetShopId?: string;
+    targetShopName?: string;
+    agreedRate?: number;
+    agreedTotal?: number;
+    paidAmount?: number;
   }
-  return clean ? `${res} ${clean}` : res;
+): string {
+  const clean = cleanListingDescription(description);
+  const tags: string[] = [`[Category: ${category}]`];
+  if (points && points > 0) tags.push(`[Points: ${points}]`);
+  if (extra?.mode) tags.push(`[Mode: ${extra.mode}]`);
+  if (extra?.targetShopId) tags.push(`[TargetShop: ${extra.targetShopId}]`);
+  if (extra?.targetShopName) tags.push(`[ShopName: ${extra.targetShopName}]`);
+  if (extra?.agreedRate !== undefined) tags.push(`[AgreedRate: ${extra.agreedRate}]`);
+  if (extra?.agreedTotal !== undefined) tags.push(`[AgreedTotal: ${extra.agreedTotal}]`);
+  if (extra?.paidAmount !== undefined) tags.push(`[Paid: ${extra.paidAmount}]`);
+  return clean ? `${tags.join(' ')} ${clean}` : tags.join(' ');
 }
 
 /**
@@ -177,8 +193,59 @@ export function cleanListingDescription(description: string | null | undefined):
   return description
     .replace(/\[Category:\s*[^\]]+\]/gi, '')
     .replace(/\[Points:\s*\d+\]/gi, '')
+    .replace(/\[Mode:\s*[^\]]+\]/gi, '')
+    .replace(/\[TargetShop:\s*[^\]]+\]/gi, '')
+    .replace(/\[ShopName:\s*[^\]]+\]/gi, '')
+    .replace(/\[AgreedRate:\s*[\d.]+\]/gi, '')
+    .replace(/\[AgreedTotal:\s*[\d.]+\]/gi, '')
+    .replace(/\[Paid:\s*[\d.]+\]/gi, '')
     .trim();
 }
+
+export interface ListingScrapMeta {
+  mode: 'ngo' | 'scrap_shop';
+  targetShopId: string | null;
+  targetShopName: string | null;
+  agreedRate: number | null;
+  agreedTotal: number | null;
+  paidAmount: number | null;
+}
+
+export function extractListingScrapMeta(description: string | null | undefined): ListingScrapMeta {
+  if (!description) {
+    return { mode: 'ngo', targetShopId: null, targetShopName: null, agreedRate: null, agreedTotal: null, paidAmount: null };
+  }
+  const modeMatch = description.match(/\[Mode:\s*([^\]]+)\]/i);
+  const shopIdMatch = description.match(/\[TargetShop:\s*([^\]]+)\]/i);
+  const shopNameMatch = description.match(/\[ShopName:\s*([^\]]+)\]/i);
+  const rateMatch = description.match(/\[AgreedRate:\s*([\d.]+)\]/i);
+  const totalMatch = description.match(/\[AgreedTotal:\s*([\d.]+)\]/i);
+  const paidMatch = description.match(/\[Paid:\s*([\d.]+)\]/i);
+
+  return {
+    mode: modeMatch?.[1]?.trim().toLowerCase() === 'scrap_shop' || Boolean(shopIdMatch) ? 'scrap_shop' : 'ngo',
+    targetShopId: shopIdMatch?.[1]?.trim() ?? null,
+    targetShopName: shopNameMatch?.[1]?.trim() ?? null,
+    agreedRate: rateMatch ? Number(rateMatch[1]) : null,
+    agreedTotal: totalMatch ? Number(totalMatch[1]) : null,
+    paidAmount: paidMatch ? Number(paidMatch[1]) : null,
+  };
+}
+
+export interface ApprovedScrapShop {
+  id: string; // profile.id
+  areaRowId?: string;
+  shopName: string;
+  ownerName: string;
+  phone: string;
+  address: string;
+  location: string;
+  categories: string[];
+  rates: Record<string, number>;
+  approved: boolean;
+}
+
+export const SCRAP_SHOP_AREA_CITY = '__SCRAP_SHOP__';
 
 /**
  * Extracts points awarded from listing description

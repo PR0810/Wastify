@@ -19,6 +19,9 @@ import {
   formatListingDescription,
   cleanListingDescription,
   mapCategoryToWasteType,
+  extractListingScrapMeta,
+  SCRAP_SHOP_AREA_CITY,
+  type ApprovedScrapShop,
 } from '@/lib/ngoCategories';
 
 export function CitizenDashboard() {
@@ -749,17 +752,20 @@ function RecyclableCard({ item }: { item: RecyclableListing }) {
   };
   const cleanDesc = cleanListingDescription(item.description);
   const earnedPoints = extractListingPoints(item.description);
+  const scrapMeta = extractListingScrapMeta(item.description);
 
   let statusBadgeLabel = item.status;
   let statusBadgeColor = STATUS_COLORS[item.status] || 'bg-slate-100 text-slate-700';
   if (item.status === 'available') {
-    statusBadgeLabel = 'Broadcasted to NGOs & Dealers';
+    statusBadgeLabel = scrapMeta.mode === 'scrap_shop' ? `Requested: ${scrapMeta.targetShopName || 'Scrap Shop'}` : 'Broadcasted to NGOs & Dealers';
     statusBadgeColor = 'bg-teal-100 text-teal-800 border-teal-300';
   } else if (item.status === 'accepted') {
-    statusBadgeLabel = 'Accepted by NGO / Dealer';
+    statusBadgeLabel = scrapMeta.mode === 'scrap_shop' ? `Accepted & Locked (${scrapMeta.targetShopName || 'Scrap Shop'})` : 'Accepted by NGO / Dealer';
     statusBadgeColor = 'bg-blue-100 text-blue-800 border-blue-300';
   } else if (item.status === 'collected') {
-    statusBadgeLabel = 'Collected & Points Credited';
+    statusBadgeLabel = scrapMeta.mode === 'scrap_shop'
+      ? `Completed • Paid ₹${scrapMeta.paidAmount ?? scrapMeta.agreedTotal ?? 0}`
+      : 'Collected & Points Credited';
     statusBadgeColor = 'bg-emerald-100 text-emerald-800 border-emerald-300';
   }
 
@@ -782,10 +788,19 @@ function RecyclableCard({ item }: { item: RecyclableListing }) {
         <span className="badge bg-slate-100 text-slate-800 font-bold text-xs py-1 px-2.5">
           ⚖️ {item.quantity_kg > 0 ? `${item.quantity_kg} kg` : 'Quantity not specified'}
         </span>
-        <span className="badge bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold py-1 px-2.5">
-          💰 Rate: ~{category.suggestedRate} pts/kg
-        </span>
+        {scrapMeta.mode === 'scrap_shop' ? (
+          <span className="badge bg-amber-50 text-amber-900 border border-amber-200 text-xs font-semibold py-1 px-2.5">
+            🏪 {scrapMeta.targetShopName || 'Scrap Shop'} • ₹{scrapMeta.agreedRate ?? 0}/kg (Total ₹{scrapMeta.agreedTotal ?? 0})
+          </span>
+        ) : (
+          <span className="badge bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold py-1 px-2.5">
+            💰 Rate: ~{category.suggestedRate} pts/kg
+          </span>
+        )}
       </div>
+      {item.photo_url && (
+        <img src={item.photo_url} alt={category.label} className="mt-2.5 h-32 w-full rounded-xl object-cover border border-slate-200" />
+      )}
 
       {cleanDesc && (
         <p className="mt-2.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl italic">
@@ -1235,18 +1250,90 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
   const [selectedCategory, setSelectedCategory] = useState<string>('plastic');
   const [quantity, setQuantity] = useState('');
   const [description, setDescription] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [locationSuccess, setLocationSuccess] = useState(false);
+  const [sellMode, setSellMode] = useState<'ngo' | 'scrap_shop'>('ngo');
+  const [approvedShops, setApprovedShops] = useState<ApprovedScrapShop[]>([]);
+  const [loadingShops, setLoadingShops] = useState(false);
+  const [selectedShopId, setSelectedShopId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [submittedInfo, setSubmittedInfo] = useState<{ category: string; quantity: string; points: number } | null>(null);
+  const [submittedInfo, setSubmittedInfo] = useState<{
+    category: string;
+    quantity: string;
+    points: number;
+    mode: 'ngo' | 'scrap_shop';
+    shopName?: string;
+    agreedTotal?: number;
+  } | null>(null);
 
   const activeCategory = NGO_CATEGORIES.find(c => c.id === selectedCategory) || NGO_CATEGORIES[1];
   const qtyNumber = parseFloat(quantity) || 0;
   const estimatedPoints = Math.round(qtyNumber * activeCategory.suggestedRate);
+
+  const loadApprovedShops = useCallback(async () => {
+    setLoadingShops(true);
+    const { data } = await supabase
+      .from('areas')
+      .select('*')
+      .eq('city', SCRAP_SHOP_AREA_CITY);
+    const parsed: ApprovedScrapShop[] = [];
+    for (const row of data ?? []) {
+      const meta = row.boundary_geojson as {
+        shopName?: string;
+        ownerName?: string;
+        phone?: string;
+        address?: string;
+        location?: string;
+        categories?: string[];
+        rates?: Record<string, number>;
+        approved?: boolean;
+      } | null;
+      if (meta?.approved) {
+        parsed.push({
+          id: row.name,
+          areaRowId: row.id,
+          shopName: meta.shopName || 'Scrap Shop',
+          ownerName: meta.ownerName || '',
+          phone: meta.phone || '',
+          address: meta.address || '',
+          location: meta.location || '',
+          categories: meta.categories ?? [],
+          rates: meta.rates ?? {},
+          approved: true,
+        });
+      }
+    }
+    setApprovedShops(parsed);
+    setLoadingShops(false);
+  }, []);
+
+  function handlePhotoUpload(file: File) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const max = 800;
+        let w = img.width;
+        let h = img.height;
+        if (w > max) {
+          h = Math.round((h * max) / w);
+          w = max;
+        }
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d')?.drawImage(img, 0, 0, w, h);
+        setPhotoUrl(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = String(e.target?.result || '');
+    };
+    reader.readAsDataURL(file);
+  }
 
   const fetchLiveLocation = useCallback(() => {
     if (!navigator.geolocation) return;
@@ -1279,22 +1366,53 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
   }, []);
 
   useEffect(() => {
-    if (open) fetchLiveLocation();
-  }, [open, fetchLiveLocation]);
+    if (open) {
+      fetchLiveLocation();
+      loadApprovedShops();
+    }
+  }, [open, fetchLiveLocation, loadApprovedShops]);
+
+  const sortedShops = [...approvedShops].sort((a, b) => {
+    const rateA = a.rates[selectedCategory] ?? 0;
+    const rateB = b.rates[selectedCategory] ?? 0;
+    return rateB - rateA;
+  });
+
+  const chosenShop = approvedShops.find((s) => s.id === selectedShopId) ?? null;
+  const chosenRate = chosenShop
+    ? chosenShop.rates[selectedCategory] ?? activeCategory.suggestedRate
+    : activeCategory.suggestedRate;
+  const agreedTotal = Math.round(qtyNumber * chosenRate);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
     setError(null);
 
+    if (sellMode === 'scrap_shop' && !chosenShop) {
+      setError('Please select an Admin-approved Scrap Shop to send your collection request.');
+      return;
+    }
+
+    setLoading(true);
+
     const mappedType = mapCategoryToWasteType(selectedCategory);
-    const formattedDesc = formatListingDescription(selectedCategory, description);
+    const formattedDesc =
+      sellMode === 'scrap_shop' && chosenShop
+        ? formatListingDescription(selectedCategory, description, undefined, {
+            mode: 'scrap_shop',
+            targetShopId: chosenShop.id,
+            targetShopName: chosenShop.shopName,
+            agreedRate: chosenRate,
+            agreedTotal,
+          })
+        : formatListingDescription(selectedCategory, description, undefined, { mode: 'ngo' });
 
     const { error } = await supabase.from('recyclable_listings').insert({
       citizen_id: userId,
       waste_type: mappedType,
       quantity_kg: qtyNumber,
       description: formattedDesc,
+      photo_url: photoUrl || '',
       address: address || 'Auto-detected Citizen Location',
       latitude,
       longitude,
@@ -1309,6 +1427,9 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
       category: activeCategory.label,
       quantity: quantity || '0',
       points: estimatedPoints,
+      mode: sellMode,
+      shopName: chosenShop?.shopName,
+      agreedTotal: sellMode === 'scrap_shop' ? agreedTotal : undefined,
     });
   }
 
@@ -1317,7 +1438,10 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
     setSelectedCategory('plastic');
     setQuantity('');
     setDescription('');
+    setPhotoUrl('');
     setAddress('');
+    setSellMode('ngo');
+    setSelectedShopId('');
     onClose();
   }
 
@@ -1333,28 +1457,32 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
             <Coins className="h-8 w-8" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Broadcasted to Verified NGOs & Scrap Dealers!</h3>
+            <h3 className="text-lg font-bold text-slate-900">
+              {submittedInfo.mode === 'scrap_shop'
+                ? `Collection Request Sent to ${submittedInfo.shopName}!`
+                : 'Broadcasted to Verified Waste NGOs!'}
+            </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              Your request to sell <strong>{submittedInfo.quantity} kg of {submittedInfo.category}</strong> waste has been dispatched.
+              Your request for <strong>{submittedInfo.quantity} kg of {submittedInfo.category}</strong> has been dispatched.
             </p>
           </div>
 
           <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50/90 p-4 max-w-xs mx-auto shadow-xs">
             <p className="text-xs font-bold uppercase tracking-wider text-emerald-900 mb-1">
-              Estimated Reward Points
+              {submittedInfo.mode === 'scrap_shop' ? 'Agreed Estimated Payout' : 'Estimated Reward Points'}
             </p>
             <div className="my-2 inline-block rounded-xl bg-white px-6 py-2 border-2 border-emerald-300 shadow-xs">
               <span className="font-mono text-3xl font-black tracking-widest text-emerald-950">
-                +{submittedInfo.points} PTS
+                {submittedInfo.mode === 'scrap_shop'
+                  ? `₹${submittedInfo.agreedTotal ?? 0}`
+                  : `+${submittedInfo.points} PTS`}
               </span>
             </div>
             <p className="text-[11px] text-emerald-800 leading-relaxed font-medium">
-              When an NGO or scrap dealer collects your waste from your pickup location, they will credit reward points to your account!
+              {submittedInfo.mode === 'scrap_shop'
+                ? 'Once the selected Scrap Shop accepts your request, your listing is locked. They will collect waste from your home and pay the agreed amount!'
+                : 'When an NGO collects your waste from your pickup location, they will credit reward points to your account!'}
             </p>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
-            📡 Specialized scrap shops & NGOs registered under <strong>"{submittedInfo.category}"</strong> can now view your listing and contact you for pickup.
           </div>
 
           <button
@@ -1425,6 +1553,33 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
           </div>
 
           <div>
+            <label className="label">Waste Photo (Optional)</label>
+            {photoUrl ? (
+              <div className="relative rounded-xl overflow-hidden border border-slate-200">
+                <img src={photoUrl} alt="Waste preview" className="h-32 w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPhotoUrl('')}
+                  className="absolute top-2 right-2 rounded-full bg-slate-900/70 p-1 text-white hover:bg-slate-900 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <label className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600 hover:border-emerald-400 hover:bg-emerald-50/40 cursor-pointer transition-colors">
+                <Camera className="h-4 w-4 text-emerald-600" />
+                <span>Upload Photo of Waste</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => e.target.files?.[0] && handlePhotoUpload(e.target.files[0])}
+                />
+              </label>
+            )}
+          </div>
+
+          <div>
             <label className="label">Description / Condition</label>
             <textarea
               value={description}
@@ -1469,12 +1624,139 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
             )}
           </div>
 
-          <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 leading-relaxed">
-            📢 <strong>Targeted Dispatch:</strong> This sell request will be automatically dispatched to verified NGOs and Scrap Dealers registered under <strong>"{activeCategory.label}"</strong>.
+          {/* Two Options: Donate to NGO vs Sell to Scrap Shop */}
+          <div className="space-y-3">
+            <label className="label mb-1">Choose How to Proceed</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSellMode('ngo');
+                  setSelectedShopId('');
+                }}
+                className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
+                  sellMode === 'ngo'
+                    ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <p className="text-xs font-extrabold text-slate-900">🤝 Donate to NGO</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Earn +{estimatedPoints} Reward Points</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSellMode('scrap_shop')}
+                className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
+                  sellMode === 'scrap_shop'
+                    ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <p className="text-xs font-extrabold text-slate-900">🏪 Sell to Scrap Shop</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Compare ₹/kg rates & get paid</p>
+              </button>
+            </div>
+
+            {sellMode === 'ngo' ? (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 leading-relaxed">
+                📢 <strong>Donate to NGO:</strong> Your listing will be visible to registered Waste NGOs. When an NGO collects it, you earn <strong>+{estimatedPoints} Reward Points</strong>!
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-amber-950">
+                    Admin-Approved Scrap Shops (Compare Rates)
+                  </p>
+                  <span className="text-[10px] font-bold text-amber-800">
+                    {sortedShops.length} Available
+                  </span>
+                </div>
+
+                {loadingShops ? (
+                  <p className="text-xs text-slate-500 py-2">Loading approved scrap shops...</p>
+                ) : sortedShops.length === 0 ? (
+                  <div className="rounded-xl bg-white border border-amber-200 p-3 text-xs text-amber-900">
+                    No Admin-approved Scrap Shops available yet. Ask Admin to approve registered Scrap Shops, or choose <strong>Donate to NGO</strong>.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {sortedShops.map((shop) => {
+                      const catRate = shop.rates[selectedCategory];
+                      const payout = catRate !== undefined ? Math.round(qtyNumber * catRate) : null;
+                      const isPicked = selectedShopId === shop.id;
+                      return (
+                        <button
+                          key={shop.id}
+                          type="button"
+                          onClick={() => setSelectedShopId(shop.id)}
+                          className={`w-full text-left rounded-xl border-2 p-2.5 transition-all cursor-pointer ${
+                            isPicked
+                              ? 'border-amber-600 bg-white shadow-xs ring-1 ring-amber-500'
+                              : 'border-slate-200 bg-white hover:border-amber-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold text-slate-900">🏪 {shop.shopName}</p>
+                              <p className="text-[11px] text-slate-500">
+                                📍 {shop.location || shop.address || 'Verified Location'}
+                                {shop.phone ? ` • 📞 ${shop.phone}` : ''}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              {catRate !== undefined ? (
+                                <>
+                                  <span className="badge bg-emerald-100 text-emerald-900 font-extrabold text-[11px]">
+                                    ₹{catRate}/kg
+                                  </span>
+                                  {payout !== null && qtyNumber > 0 && (
+                                    <p className="text-[10px] font-bold text-amber-800 mt-0.5">
+                                      Est: ₹{payout}
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="badge bg-slate-100 text-slate-600 text-[10px]">
+                                  Other categories
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            {Object.entries(shop.rates).slice(0, 6).map(([catId, r]) => {
+                              const catLabel = NGO_CATEGORIES.find((c) => c.id === catId)?.label || catId;
+                              return (
+                                <span
+                                  key={catId}
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold border ${
+                                    catId === selectedCategory
+                                      ? 'bg-amber-100 border-amber-300 text-amber-950 font-bold'
+                                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {catLabel}: ₹{r}/kg
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <button type="submit" disabled={loading} className="btn-primary w-full py-3 text-sm font-bold shadow-xs">
-            {loading ? 'Publishing Request...' : 'Publish Sell Offer to NGOs & Dealers'}
+          <button type="submit" disabled={loading || (sellMode === 'scrap_shop' && !chosenShop)} className="btn-primary w-full py-3 text-sm font-bold shadow-xs disabled:opacity-50">
+            {loading
+              ? 'Sending Request...'
+              : sellMode === 'scrap_shop'
+                ? chosenShop
+                  ? `Send Collection Request to ${chosenShop.shopName}`
+                  : 'Select a Scrap Shop Above'
+                : 'Donate Waste to NGOs'}
           </button>
         </form>
       )}

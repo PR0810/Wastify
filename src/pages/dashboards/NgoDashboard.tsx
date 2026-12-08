@@ -45,6 +45,7 @@ import {
   extractShopRates,
   extractShopLocation,
   formatScrapShopAddress,
+  extractListingScrapMeta,
 } from '@/lib/ngoCategories';
 
 export function NgoDashboard() {
@@ -126,11 +127,40 @@ export function NgoDashboard() {
     return () => window.removeEventListener('ngo-switch-tab', handleSwitchTab);
   }, []);
 
-  // Check if a recyclable listing matches this NGO / Dealer's categories
+  // Check if a recyclable listing matches this NGO / Scrap Shop
   function isListingMatched(item: RecyclableListing): boolean {
+    const meta = extractListingScrapMeta(item.description);
+    if (scrapShop) {
+      if (meta.mode === 'scrap_shop') {
+        return !meta.targetShopId || meta.targetShopId === profile?.id;
+      }
+      return false;
+    }
+    if (meta.mode === 'scrap_shop') return false;
     const cat = extractListingCategory(item);
     if (myCategories.includes('scrap shop and dealer') || myCategories.includes('other')) return true;
     return myCategories.includes(cat);
+  }
+
+  async function completeScrapShopCollection(item: RecyclableListing & { citizen: Profile }) {
+    if (!profile) return;
+    const meta = extractListingScrapMeta(item.description);
+    const catId = extractListingCategory(item);
+    const cleanDesc = cleanListingDescription(item.description);
+    const paid = meta.agreedTotal ?? Math.round((item.quantity_kg || 0) * (meta.agreedRate ?? 0));
+    const updatedDesc = formatListingDescription(catId, cleanDesc, undefined, {
+      mode: 'scrap_shop',
+      targetShopId: meta.targetShopId ?? profile.id,
+      targetShopName: meta.targetShopName ?? (shopName || profile.full_name),
+      agreedRate: meta.agreedRate ?? undefined,
+      agreedTotal: meta.agreedTotal ?? undefined,
+      paidAmount: paid,
+    });
+    await supabase
+      .from('recyclable_listings')
+      .update({ status: 'collected', description: updatedDesc })
+      .eq('id', item.id);
+    loadData();
   }
 
   async function updateRecyclable(id: string, status: RecyclableListing['status']) {
@@ -494,6 +524,10 @@ export function NgoDashboard() {
                     const isMatched = isListingMatched(item);
                     const cleanDesc = cleanListingDescription(item.description);
                     const awardedPts = extractListingPoints(item.description);
+                    const scrapMeta = extractListingScrapMeta(item.description);
+                    const isLockedByOther =
+                      (item.status === 'accepted' && item.accepted_by && item.accepted_by !== profile.id) ||
+                      (scrapMeta.mode === 'scrap_shop' && scrapMeta.targetShopId && scrapMeta.targetShopId !== profile.id);
 
                     let statusBadgeLabel = item.status;
                     let statusBadgeClass = STATUS_COLORS[item.status] || 'bg-slate-100 text-slate-700';
@@ -539,10 +573,20 @@ export function NgoDashboard() {
                           <span className="badge bg-slate-100 text-slate-900 font-bold py-1 px-2.5">
                             ⚖️ {item.quantity_kg > 0 ? `${item.quantity_kg} kg` : 'Quantity not specified'}
                           </span>
-                          <span className="badge bg-amber-50 text-amber-900 border border-amber-200 font-semibold py-1 px-2.5">
-                            💰 Standard Rate: ~{catObj.suggestedRate} pts/kg
-                          </span>
+                          {scrapMeta.mode === 'scrap_shop' ? (
+                            <span className="badge bg-amber-50 text-amber-900 border border-amber-200 font-bold py-1 px-2.5">
+                              💵 ₹{scrapMeta.agreedRate ?? 0}/kg • Total ₹{scrapMeta.agreedTotal ?? 0}
+                            </span>
+                          ) : (
+                            <span className="badge bg-amber-50 text-amber-900 border border-amber-200 font-semibold py-1 px-2.5">
+                              💰 Standard Rate: ~{catObj.suggestedRate} pts/kg
+                            </span>
+                          )}
                         </div>
+
+                        {item.photo_url && (
+                          <img src={item.photo_url} alt={catObj.label} className="mt-2.5 h-36 w-full rounded-xl object-cover border border-slate-200" />
+                        )}
 
                         {cleanDesc && (
                           <p className="mt-2.5 text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl italic">
@@ -565,37 +609,62 @@ export function NgoDashboard() {
 
                         {/* Action Buttons */}
                         <div className="mt-4 pt-3 border-t border-slate-100">
-                          {item.status === 'available' && (
-                            <button
-                              type="button"
-                              onClick={() => updateRecyclable(item.id, 'accepted')}
-                              className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                            >
-                              <CheckCircle2 className="h-4 w-4" />
-                              <span>Accept & Schedule Pickup</span>
-                            </button>
-                          )}
+                          {isLockedByOther && item.status !== 'collected' ? (
+                            <div className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-center text-xs font-bold text-slate-600">
+                              🔒 Locked / Assigned to Selected Scrap Shop
+                            </div>
+                          ) : (
+                            <>
+                              {item.status === 'available' && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateRecyclable(item.id, 'accepted')}
+                                  className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  <span>
+                                    {scrapMeta.mode === 'scrap_shop'
+                                      ? 'Accept Request & Lock Listing'
+                                      : 'Accept & Schedule Pickup'}
+                                  </span>
+                                </button>
+                              )}
 
-                          {item.status === 'accepted' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAwardModalItem(item);
-                                const defaultPts = Math.round((item.quantity_kg || 1) * catObj.suggestedRate);
-                                setAwardPointsInput(defaultPts > 0 ? defaultPts.toString() : '50');
-                              }}
-                              className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 shadow-xs cursor-pointer"
-                            >
-                              <Coins className="h-4 w-4" />
-                              <span>Collect & Award Points to Citizen</span>
-                            </button>
+                              {item.status === 'accepted' && scrapMeta.mode === 'scrap_shop' && (
+                                <button
+                                  type="button"
+                                  onClick={() => completeScrapShopCollection(item)}
+                                  className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 shadow-xs cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  <span>Mark Completed (Paid ₹{scrapMeta.agreedTotal ?? 0})</span>
+                                </button>
+                              )}
+
+                              {item.status === 'accepted' && scrapMeta.mode !== 'scrap_shop' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAwardModalItem(item);
+                                    const defaultPts = Math.round((item.quantity_kg || 1) * catObj.suggestedRate);
+                                    setAwardPointsInput(defaultPts > 0 ? defaultPts.toString() : '50');
+                                  }}
+                                  className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 shadow-xs cursor-pointer"
+                                >
+                                  <Coins className="h-4 w-4" />
+                                  <span>Collect & Award Points to Citizen</span>
+                                </button>
+                              )}
+                            </>
                           )}
 
                           {item.status === 'collected' && (
                             <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 flex items-center justify-between text-xs font-semibold text-emerald-900">
                               <span className="flex items-center gap-1.5">
                                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                                Waste Collected & Verified
+                                {scrapMeta.mode === 'scrap_shop'
+                                  ? `Completed • Paid ₹${scrapMeta.paidAmount ?? scrapMeta.agreedTotal ?? 0}`
+                                  : 'Waste Collected & Verified'}
                               </span>
                               {awardedPts > 0 && (
                                 <span className="font-mono font-black text-xs text-emerald-800 bg-white px-2 py-0.5 rounded-md border border-emerald-200">

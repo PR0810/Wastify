@@ -9,6 +9,16 @@ import { supabase, type WasteReport, type Profile, type Area, type DriverAssignm
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
+import {
+  isScrapShop,
+  extractShopName,
+  extractShopRates,
+  extractShopLocation,
+  extractNgoCategories,
+  cleanNgoAddress,
+  NGO_CATEGORIES,
+  SCRAP_SHOP_AREA_CITY,
+} from '@/lib/ngoCategories';
 
 // ========= Admin Delete Helpers (localStorage backed) =========
 const DELETED_REPORTS_KEY = 'wastify_admin_deleted_reports';
@@ -25,12 +35,13 @@ function addDeletedId(key: string, id: string) {
 
 export function AdminDashboard() {
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'vehicles' | 'rewards' | 'learning'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'vehicles' | 'rewards' | 'learning'>('overview');
   const [reports, setReports] = useState<(WasteReport & { driver?: Profile; reporter?: Profile })[]>([]);
   const [foodListings, setFoodListings] = useState<(SurplusFood & { citizen?: Profile; ngo?: Profile })[]>([]);
   const [drivers, setDrivers] = useState<Profile[]>([]);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
+  const [scrapShopAreas, setScrapShopAreas] = useState<Area[]>([]);
   const [assignments, setAssignments] = useState<(DriverAssignment & { driver: Profile; area: Area })[]>([]);
   const [vehicles, setVehicles] = useState<(VehicleLocation & { driver: Profile })[]>([]);
   const [rewards, setRewards] = useState<(Reward & { user: Profile })[]>([]);
@@ -61,7 +72,9 @@ export function AdminDashboard() {
     const profiles = (profilesRes.data as Profile[]) ?? [];
     setAllProfiles(profiles);
     setDrivers(profiles.filter(p => p.role === 'driver'));
-    setAreas((areasRes.data as Area[]) ?? []);
+    const allAreas = (areasRes.data as Area[]) ?? [];
+    setAreas(allAreas.filter(a => a.city !== SCRAP_SHOP_AREA_CITY));
+    setScrapShopAreas(allAreas.filter(a => a.city === SCRAP_SHOP_AREA_CITY));
     setAssignments((assignRes.data as (DriverAssignment & { driver: Profile; area: Area })[]) ?? []);
     setVehicles((vehiclesRes.data as (VehicleLocation & { driver: Profile })[]) ?? []);
     setRewards((rewardsRes.data as (Reward & { user: Profile })[]) ?? []);
@@ -143,6 +156,39 @@ export function AdminDashboard() {
   }));
 
   const ngos = allProfiles.filter(p => p.role === 'ngo');
+  const scrapShops = ngos.filter(p => isScrapShop(p.address));
+  const approvedShopIds = new Set(
+    scrapShopAreas
+      .filter((a) => (a.boundary_geojson as { approved?: boolean } | null)?.approved)
+      .map((a) => a.name)
+  );
+  const pendingScrapShopsCount = scrapShops.filter((s) => !approvedShopIds.has(s.id)).length;
+
+  async function toggleScrapShopApproval(shop: Profile, approve: boolean) {
+    const existing = scrapShopAreas.find((a) => a.name === shop.id);
+    const payload = {
+      shopName: extractShopName(shop.address) || shop.full_name || 'Scrap Shop',
+      ownerName: shop.full_name || '',
+      phone: shop.phone || '',
+      address: cleanNgoAddress(shop.address),
+      location: extractShopLocation(shop.address),
+      categories: extractNgoCategories(shop.address),
+      rates: extractShopRates(shop.address),
+      approved: approve,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (existing) {
+      await supabase.from('areas').update({ boundary_geojson: payload }).eq('id', existing.id);
+    } else {
+      await supabase.from('areas').insert({
+        name: shop.id,
+        city: SCRAP_SHOP_AREA_CITY,
+        boundary_geojson: payload,
+      });
+    }
+    loadData();
+  }
 
   async function assignFoodToNgo(foodId: string, ngoId: string) {
     const { error } = await supabase
@@ -220,6 +266,7 @@ export function AdminDashboard() {
           { id: 'reports', label: `Waste Reports (${pendingReports})` },
           { id: 'food', label: `Food Donations (${availableFood})` },
           { id: 'drivers', label: 'Drivers & Areas' },
+          { id: 'scrap_shops', label: `🏪 Scrap Shops (${scrapShops.length}${pendingScrapShopsCount > 0 ? ` • ${pendingScrapShopsCount} Pending` : ''})` },
           { id: 'vehicles', label: 'Vehicle Tracking' },
           { id: 'rewards', label: 'Rewards' },
         ].map((tab) => (
@@ -495,6 +542,102 @@ export function AdminDashboard() {
                   </div>
                 )}
               </Section>
+            </div>
+          )}
+
+          {activeTab === 'scrap_shops' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-amber-950">Registered Scrap Shops Approval</h3>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    Only Admin-approved Scrap Shops are visible to Citizens under "Sell to Scrap Shop".
+                  </p>
+                </div>
+                <span className="badge bg-white border border-amber-300 text-amber-900 font-bold text-xs self-start sm:self-center">
+                  Approved: {scrapShops.length - pendingScrapShopsCount} / {scrapShops.length}
+                </span>
+              </div>
+
+              {scrapShops.length === 0 ? (
+                <EmptyState
+                  icon={<Shield className="h-10 w-10" />}
+                  title="No Scrap Shops registered yet"
+                  message="When scrap shops register on Sign Up, they will appear here for approval."
+                />
+              ) : (
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  {scrapShops.map((shop) => {
+                    const isApproved = approvedShopIds.has(shop.id);
+                    const sName = extractShopName(shop.address) || 'Scrap Shop';
+                    const sAddr = cleanNgoAddress(shop.address);
+                    const sLoc = extractShopLocation(shop.address);
+                    const sCats = extractNgoCategories(shop.address);
+                    const sRates = extractShopRates(shop.address);
+                    return (
+                      <div key={shop.id} className="card-hover rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-bold text-slate-900">🏪 {sName}</h4>
+                            <p className="text-xs text-slate-500">Owner: {shop.full_name || 'N/A'} • 📞 {shop.phone || 'N/A'}</p>
+                          </div>
+                          <span
+                            className={`badge text-[10px] font-bold ${
+                              isApproved
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-amber-100 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            {isApproved ? '✅ Admin Approved' : '⏳ Pending Approval'}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-600 space-y-1 bg-slate-50 rounded-xl p-2.5">
+                          <p><strong>Address:</strong> {sAddr || 'N/A'}</p>
+                          {sLoc && <p><strong>Location:</strong> {sLoc}</p>}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {sCats.map((catId) => {
+                            const catObj = NGO_CATEGORIES.find((c) => c.id === catId);
+                            const rate = sRates[catId];
+                            return (
+                              <span
+                                key={catId}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-900"
+                              >
+                                <span>{catObj?.icon || '♻️'}</span>
+                                <span>{catObj?.label || catId}</span>
+                                {rate !== undefined && <strong className="text-amber-800">₹{rate}/kg</strong>}
+                              </span>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex gap-2 pt-1">
+                          {isApproved ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleScrapShopApproval(shop, false)}
+                              className="w-full rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+                            >
+                              Revoke Approval
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleScrapShopApproval(shop, true)}
+                              className="w-full rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer shadow-xs"
+                            >
+                              Approve Scrap Shop
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
