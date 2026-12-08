@@ -13,11 +13,11 @@ const GOOGLE_LANG_MAP: Partial<Record<LanguageCode, string>> = {
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE', 'TEXTAREA', 'INPUT', 'SELECT', 'SVG']);
 
-// Track original English text and last translation written per Text node
 const originalTextMap = new WeakMap<Text, string>();
 const lastWrittenMap = new WeakMap<Text, string>();
 const memoryCache = new Map<string, Map<string, string>>();
 const inflightRequests = new Map<string, Promise<string>>();
+let isApplyingTranslations = false;
 
 function getLangCache(lang: string): Map<string, string> {
   let cache = memoryCache.get(lang);
@@ -41,7 +41,7 @@ function getLangCache(lang: string): Map<string, string> {
 
 function persistLangCache(lang: string, cache: Map<string, string>) {
   try {
-    const entries = Array.from(cache.entries()).slice(-1500);
+    const entries = Array.from(cache.entries()).slice(-2000);
     localStorage.setItem(`wastify_tr_cache_${lang}`, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore storage quota errors
@@ -50,7 +50,6 @@ function persistLangCache(lang: string, cache: Map<string, string>) {
 
 function shouldSkipText(trimmed: string): boolean {
   if (!trimmed || trimmed.length < 2) return true;
-  // Skip pure numbers, percentages, symbols, emojis, coordinates, URLs, emails
   if (/^[\d\s.,:%+\-*/°•→←↑↓!?@#₹$€£()[\]{}|/\\]+$/.test(trimmed)) return true;
   if (/^https?:\/\//i.test(trimmed)) return true;
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return true;
@@ -84,37 +83,38 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
 
   if (missing.length === 0) return result;
 
-  // Chunk into batches under ~1500 chars
+  // Build larger batches (~2200 chars, max 35 items) using numbered lines so 1-2 requests cover the whole page
   const chunks: string[][] = [];
   let currentChunk: string[] = [];
   let currentLen = 0;
 
   for (const item of missing) {
-    if (currentLen + item.length + 10 > 1500 && currentChunk.length > 0) {
+    const singleLine = item.replace(/\s*\n\s*/g, ' ');
+    if ((currentLen + singleLine.length + 8 > 2200 || currentChunk.length >= 35) && currentChunk.length > 0) {
       chunks.push(currentChunk);
       currentChunk = [item];
-      currentLen = item.length;
+      currentLen = singleLine.length + 8;
     } else {
       currentChunk.push(item);
-      currentLen += item.length + 10;
+      currentLen += singleLine.length + 8;
     }
   }
   if (currentChunk.length > 0) chunks.push(currentChunk);
 
-  const SEPARATOR = '\n###WASTIFY_SEP###\n';
-
   await Promise.all(
     chunks.map(async (chunk) => {
-      const joined = chunk.join(SEPARATOR);
-      const cacheKey = `${targetLang}:${joined}`;
+      const numberedLines = chunk
+        .map((item, idx) => `[${idx}] ${item.replace(/\s*\n\s*/g, ' ')}`)
+        .join('\n');
+      const cacheKey = `${targetLang}:${numberedLines}`;
 
       let reqPromise = inflightRequests.get(cacheKey);
       if (!reqPromise) {
         reqPromise = (async () => {
           try {
-            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
               targetLang
-            )}&dt=t&q=${encodeURIComponent(joined)}`;
+            )}&dt=t&q=${encodeURIComponent(numberedLines)}`;
             const res = await fetch(url);
             if (!res.ok) return '';
             const data = (await res.json()) as Array<Array<[string, string]>>;
@@ -130,39 +130,21 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
         inflightRequests.set(cacheKey, reqPromise);
       }
 
-      const translatedJoined = await reqPromise;
-      if (!translatedJoined) return;
+      const translatedText = await reqPromise;
+      if (!translatedText) return;
 
-      const parts = translatedJoined.split(/\s*###\s*WASTIFY_SEP\s*###\s*/i);
-      if (parts.length === chunk.length) {
-        chunk.forEach((orig, idx) => {
-          const tr = (parts[idx] ?? '').trim();
-          if (tr) {
+      const lines = translatedText.split('\n');
+      for (const line of lines) {
+        const match = line.match(/^\s*\[\s*(\d+)\s*\]\s*(.+)$/);
+        if (match) {
+          const idx = Number(match[1]);
+          const tr = match[2].trim();
+          const orig = chunk[idx];
+          if (orig && tr) {
             cache.set(orig, tr);
             result.set(orig, tr);
           }
-        });
-      } else {
-        // Fallback: translate individually if separator was altered
-        await Promise.all(
-          chunk.map(async (orig) => {
-            try {
-              const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
-                targetLang
-              )}&dt=t&q=${encodeURIComponent(orig)}`;
-              const res = await fetch(url);
-              if (!res.ok) return;
-              const data = (await res.json()) as Array<Array<[string, string]>>;
-              const tr = (data?.[0]?.map((s) => s[0] ?? '').join('') ?? '').trim();
-              if (tr) {
-                cache.set(orig, tr);
-                result.set(orig, tr);
-              }
-            } catch {
-              // ignore network errors
-            }
-          })
-        );
+        }
       }
     })
   );
@@ -172,15 +154,20 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
 }
 
 export function restoreOriginalDomText() {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const textNode = node as Text;
-    const orig = originalTextMap.get(textNode);
-    if (orig !== undefined && textNode.nodeValue !== orig) {
-      lastWrittenMap.set(textNode, orig);
-      textNode.nodeValue = orig;
+  isApplyingTranslations = true;
+  try {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const textNode = node as Text;
+      const orig = originalTextMap.get(textNode);
+      if (orig !== undefined && textNode.nodeValue !== orig) {
+        lastWrittenMap.set(textNode, orig);
+        textNode.nodeValue = orig;
+      }
     }
+  } finally {
+    isApplyingTranslations = false;
   }
 }
 
@@ -205,7 +192,6 @@ export async function translateDomToLanguage(lang: LanguageCode) {
     const currentVal = textNode.nodeValue ?? '';
     const lastWritten = lastWrittenMap.get(textNode);
 
-    // If React or code changed the node text since we last wrote it, update originalTextMap
     let orig = originalTextMap.get(textNode);
     if (orig === undefined || (lastWritten !== undefined && currentVal !== lastWritten)) {
       orig = currentVal;
@@ -230,19 +216,29 @@ export async function translateDomToLanguage(lang: LanguageCode) {
 
   const translations = await fetchBatchTranslations(uniqueStrings, targetLang);
 
-  for (const item of nodesToTranslate) {
-    const tr = translations.get(item.trimmed);
-    if (tr) {
-      const nextVal = `${item.leading}${tr}${item.trailing}`;
-      if (item.node.nodeValue !== nextVal) {
-        lastWrittenMap.set(item.node, nextVal);
-        item.node.nodeValue = nextVal;
+  isApplyingTranslations = true;
+  try {
+    for (const item of nodesToTranslate) {
+      const tr = translations.get(item.trimmed);
+      if (tr) {
+        const nextVal = `${item.leading}${tr}${item.trailing}`;
+        if (item.node.nodeValue !== nextVal) {
+          lastWrittenMap.set(item.node, nextVal);
+          item.node.nodeValue = nextVal;
+        }
       }
     }
+  } finally {
+    isApplyingTranslations = false;
   }
 }
 
 export function isOurTranslationMutation(textNode: Text): boolean {
+  if (isApplyingTranslations) return true;
   const last = lastWrittenMap.get(textNode);
   return last !== undefined && textNode.nodeValue === last;
+}
+
+export function isTranslatingDomNow(): boolean {
+  return isApplyingTranslations;
 }

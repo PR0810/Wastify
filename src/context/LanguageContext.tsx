@@ -4,6 +4,7 @@ import {
   translateDomToLanguage,
   restoreOriginalDomText,
   isOurTranslationMutation,
+  isTranslatingDomNow,
 } from '@/lib/domTranslator';
 
 interface LanguageContextType {
@@ -72,6 +73,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
     // Watch for route changes, tab switches, modals, and async Supabase data
     const observer = new MutationObserver((mutations) => {
+      if (isTranslatingDomNow()) return;
+
       const hasExternalChange = mutations.some((m) => {
         if (m.type === 'characterData' && m.target.nodeType === Node.TEXT_NODE) {
           return !isOurTranslationMutation(m.target as Text);
@@ -86,7 +89,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           void translateDomToLanguage(language);
         }
-      }, 150);
+      }, 350);
     });
 
     observer.observe(document.body, {
