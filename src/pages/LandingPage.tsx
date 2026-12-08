@@ -260,9 +260,9 @@ export function LandingPage() {
             {/* 3 bins visual */}
             <div className="flex items-center justify-center gap-4 sm:gap-6">
               {[
-                { color: 'from-blue-400 to-blue-600', label: 'Wet', icon: '💧' },
-                { color: 'from-amber-400 to-amber-600', label: 'Dry', icon: '🗑️' },
-                { color: 'from-green-400 to-green-600', label: 'Recycle', icon: '♻️' },
+                { color: 'from-blue-400 to-blue-600', label: t('landing.wet'), icon: '💧' },
+                { color: 'from-amber-400 to-amber-600', label: t('landing.dry'), icon: '🗑️' },
+                { color: 'from-green-400 to-green-600', label: t('landing.recycle'), icon: '♻️' },
               ].map((bin, i) => (
                 <div
                   key={bin.label}

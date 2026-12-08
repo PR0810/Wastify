@@ -111,21 +111,40 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
       let reqPromise = inflightRequests.get(cacheKey);
       if (!reqPromise) {
         reqPromise = (async () => {
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 4500);
           try {
+            // Primary: Google Translate free endpoint
             const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
               targetLang
             )}&dt=t&q=${encodeURIComponent(numberedLines)}`;
-            const res = await fetch(url);
-            if (!res.ok) return '';
-            const data = (await res.json()) as Array<Array<[string, string]>>;
-            const segments = data?.[0];
-            if (!Array.isArray(segments)) return '';
-            return segments.map((s) => s[0] ?? '').join('');
+            const res = await fetch(url, { signal: controller.signal });
+            if (res.ok) {
+              const data = (await res.json()) as Array<Array<[string, string]>>;
+              const segments = data?.[0];
+              if (Array.isArray(segments)) {
+                return segments.map((s) => s[0] ?? '').join('');
+              }
+            }
           } catch {
-            return '';
+            // Primary blocked (e.g. Brave Shields / AdBlocker) -> try Lingva fallback
+            try {
+              const lingvaUrl = `https://lingva.ml/api/v1/en/${encodeURIComponent(
+                targetLang
+              )}/${encodeURIComponent(numberedLines)}`;
+              const res2 = await fetch(lingvaUrl);
+              if (res2.ok) {
+                const data2 = (await res2.json()) as { translation?: string };
+                if (data2?.translation) return data2.translation;
+              }
+            } catch {
+              // ignore fallback error
+            }
           } finally {
+            window.clearTimeout(timeoutId);
             inflightRequests.delete(cacheKey);
           }
+          return '';
         })();
         inflightRequests.set(cacheKey, reqPromise);
       }
