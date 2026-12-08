@@ -83,14 +83,14 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
 
   if (missing.length === 0) return result;
 
-  // Build larger batches (~2200 chars, max 35 items) using numbered lines so 1-2 requests cover the whole page
+  // Build larger batches (~3500 chars, max 50 items) so the entire page translates in 1-2 parallel requests
   const chunks: string[][] = [];
   let currentChunk: string[] = [];
   let currentLen = 0;
 
   for (const item of missing) {
     const singleLine = item.replace(/\s*\n\s*/g, ' ');
-    if ((currentLen + singleLine.length + 8 > 2200 || currentChunk.length >= 35) && currentChunk.length > 0) {
+    if ((currentLen + singleLine.length + 8 > 3500 || currentChunk.length >= 50) && currentChunk.length > 0) {
       chunks.push(currentChunk);
       currentChunk = [item];
       currentLen = singleLine.length + 8;

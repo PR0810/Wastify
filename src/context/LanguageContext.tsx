@@ -66,10 +66,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    // Initial pass after React commits
-    const initTimer = window.setTimeout(() => {
+    // Initial pass right after React commits this frame
+    const rafId = window.requestAnimationFrame(() => {
       void runTranslation();
-    }, 60);
+    });
 
     // Watch for route changes, tab switches, modals, and async Supabase data
     const observer = new MutationObserver((mutations) => {
@@ -89,7 +89,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           void translateDomToLanguage(language);
         }
-      }, 350);
+      }, 80);
     });
 
     observer.observe(document.body, {
@@ -100,7 +100,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
-      window.clearTimeout(initTimer);
+      window.cancelAnimationFrame(rafId);
       if (timerRef.current) window.clearTimeout(timerRef.current);
       observer.disconnect();
     };
