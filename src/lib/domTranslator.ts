@@ -2,6 +2,7 @@ import type { LanguageCode } from '@/lib/translations';
 
 const GOOGLE_LANG_MAP: Partial<Record<LanguageCode, string>> = {
   hi: 'hi',
+  hinglish: 'hi',
   mr: 'mr',
   gu: 'gu',
   bn: 'bn',
@@ -10,6 +11,63 @@ const GOOGLE_LANG_MAP: Partial<Record<LanguageCode, string>> = {
   pa: 'pa',
   es: 'es',
 };
+
+function normalizeDigits(str: string): string {
+  return str
+    .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
+    .replace(/[૦-૯]/g, (d) => String('૦૧૨૩૪૫૬૭૮૯'.indexOf(d)))
+    .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+}
+
+function devanagariToHinglish(text: string): string {
+  const consonants: Record<string, string> = {
+    'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
+    'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'ny',
+    'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
+    'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+    'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
+    'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
+    'ष': 'sh', 'स': 's', 'ह': 'h', 'क़': 'q', 'ख़': 'kh',
+    'ग़': 'gh', 'ज़': 'z', 'ड़': 'r', 'ढ़': 'rh', 'फ़': 'f',
+  };
+  const vowels: Record<string, string> = {
+    'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo',
+    'ऋ': 'ri', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au',
+  };
+  const matras: Record<string, string> = {
+    'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo',
+    'ृ': 'ri', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au',
+    'ं': 'n', 'ँ': 'n', 'ः': 'h', '्': '',
+  };
+
+  let out = '';
+  const chars = Array.from(text);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+
+    if (vowels[ch] !== undefined) {
+      out += vowels[ch];
+    } else if (consonants[ch] !== undefined) {
+      out += consonants[ch];
+      if (next === '्') {
+        i++; // skip halant
+      } else if (next && matras[next] !== undefined) {
+        out += matras[next];
+        i++;
+      } else if (next && (consonants[next] !== undefined || vowels[next] !== undefined)) {
+        out += 'a';
+      }
+    } else if (matras[ch] !== undefined) {
+      out += matras[ch];
+    } else if (ch === '।') {
+      out += '.';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE', 'TEXTAREA', 'INPUT', 'SELECT', 'SVG']);
 
@@ -154,7 +212,8 @@ async function fetchBatchTranslations(texts: string[], targetLang: string): Prom
 
       const lines = translatedText.split('\n');
       for (const line of lines) {
-        const match = line.match(/^\s*\[\s*(\d+)\s*\]\s*(.+)$/);
+        const normalizedLine = normalizeDigits(line);
+        const match = normalizedLine.match(/^\s*\[\s*(\d+)\s*\]\s*(.+)$/);
         if (match) {
           const idx = Number(match[1]);
           const tr = match[2].trim();
@@ -191,7 +250,7 @@ export function restoreOriginalDomText() {
 }
 
 export async function translateDomToLanguage(lang: LanguageCode) {
-  if (lang === 'en' || lang === 'hinglish') {
+  if (lang === 'en') {
     restoreOriginalDomText();
     return;
   }
@@ -238,8 +297,9 @@ export async function translateDomToLanguage(lang: LanguageCode) {
   isApplyingTranslations = true;
   try {
     for (const item of nodesToTranslate) {
-      const tr = translations.get(item.trimmed);
-      if (tr) {
+      const rawTr = translations.get(item.trimmed);
+      if (rawTr) {
+        const tr = lang === 'hinglish' ? devanagariToHinglish(rawTr) : rawTr;
         const nextVal = `${item.leading}${tr}${item.trailing}`;
         if (item.node.nodeValue !== nextVal) {
           lastWrittenMap.set(item.node, nextVal);
