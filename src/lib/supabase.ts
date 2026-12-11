@@ -167,3 +167,42 @@ export type Reward = {
   awarded_by: string | null;
   created_at: string;
 };
+
+export type SmartDustbin = {
+  id: string;
+  dustbin_code: string;
+  location_name: string;
+  latitude: number;
+  longitude: number;
+  waste_type: 'Dry' | 'Wet' | 'E-Waste' | 'Sanitary';
+  fill_percentage: number;
+  connection_status: 'Online' | 'Offline';
+  sensor_distance_cm: number | null;
+  bin_height_cm: number;
+  device_id: string;
+  last_updated: string;
+  created_at: string;
+};
+
+export type DustbinReading = {
+  id: string;
+  dustbin_id: string;
+  fill_percentage: number;
+  distance_cm: number | null;
+  connection_status: 'Online' | 'Offline';
+  recorded_at: string;
+};
+
+export type DustbinAlert = {
+  id: string;
+  dustbin_id: string;
+  dustbin_code: string;
+  location_name: string;
+  fill_percentage: number;
+  alert_type: 'Warning' | 'Critical';
+  status: 'New' | 'Acknowledged' | 'Resolved';
+  acknowledged_by: string | null;
+  resolved_by: string | null;
+  created_at: string;
+  updated_at: string;
+};

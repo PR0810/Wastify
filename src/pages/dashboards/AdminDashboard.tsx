@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { supabase, type WasteReport, type Profile, type Area, type DriverAssignment, type VehicleLocation, type Reward, type SurplusFood } from '@/lib/supabase';
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
+import { SmartDustbinMonitor } from '@/components/SmartDustbinMonitor';
 import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
 import {
   isScrapShop,
@@ -35,7 +36,7 @@ function addDeletedId(key: string, id: string) {
 
 export function AdminDashboard() {
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'vehicles' | 'rewards' | 'learning'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'smart_dustbins' | 'vehicles' | 'rewards' | 'learning'>('overview');
   const [reports, setReports] = useState<(WasteReport & { driver?: Profile; reporter?: Profile })[]>([]);
   const [foodListings, setFoodListings] = useState<(SurplusFood & { citizen?: Profile; ngo?: Profile })[]>([]);
   const [drivers, setDrivers] = useState<Profile[]>([]);
@@ -45,6 +46,7 @@ export function AdminDashboard() {
   const [assignments, setAssignments] = useState<(DriverAssignment & { driver: Profile; area: Area })[]>([]);
   const [vehicles, setVehicles] = useState<(VehicleLocation & { driver: Profile })[]>([]);
   const [rewards, setRewards] = useState<(Reward & { user: Profile })[]>([]);
+  const [criticalDustbinAlerts, setCriticalDustbinAlerts] = useState<{ dustbin_code: string; location_name: string; fill_percentage: number }[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -96,6 +98,30 @@ export function AdminDashboard() {
     };
     const interval = setInterval(pollVehicles, 5000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const loadCriticalBins = async () => {
+      const { data, error } = await supabase
+        .from('smart_dustbins')
+        .select('dustbin_code, location_name, fill_percentage')
+        .gte('fill_percentage', 85);
+      if (!error && data) {
+        setCriticalDustbinAlerts(data as { dustbin_code: string; location_name: string; fill_percentage: number }[]);
+      }
+    };
+    loadCriticalBins();
+
+    const binChannel = supabase
+      .channel('admin-critical-bins-banner')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'smart_dustbins' }, () => {
+        loadCriticalBins();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(binChannel);
+    };
   }, []);
 
   useEffect(() => {
@@ -221,6 +247,32 @@ export function AdminDashboard() {
         }
       />
 
+      {/* Immediate Critical Smart Dustbin Alert (85%+) */}
+      {criticalDustbinAlerts.length > 0 && activeTab !== 'smart_dustbins' && (
+        <div className="mb-4 rounded-2xl border-2 border-red-400 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white animate-pulse">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-extrabold text-red-950">
+                🚨 Critical Smart Dustbin Alert ({criticalDustbinAlerts.length})
+              </h4>
+              <p className="text-xs text-red-800">
+                {criticalDustbinAlerts.map((b) => `${b.dustbin_code} (${b.location_name}: ${b.fill_percentage}%)`).join(' • ')}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('smart_dustbins')}
+            className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700 shrink-0 cursor-pointer"
+          >
+            Open Smart Dustbin Monitoring
+          </button>
+        </div>
+      )}
+
       {/* Admin Notification Alert Banner */}
       {(pendingReports > 0 || availableFood > 0) && (
         <div className="mb-6 rounded-2xl border-2 border-emerald-500 bg-gradient-to-r from-emerald-50 via-teal-50 to-white p-4 text-emerald-950 shadow-sm animate-slide-up flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -267,6 +319,7 @@ export function AdminDashboard() {
           { id: 'food', label: `Food Donations (${availableFood})` },
           { id: 'drivers', label: 'Drivers & Areas' },
           { id: 'scrap_shops', label: `🏪 Scrap Shops (${scrapShops.length}${pendingScrapShopsCount > 0 ? ` • ${pendingScrapShopsCount} Pending` : ''})` },
+          { id: 'smart_dustbins', label: '🗑️ Smart Dustbin Monitoring' },
           { id: 'vehicles', label: 'Vehicle Tracking' },
           { id: 'rewards', label: 'Rewards' },
         ].map((tab) => (
@@ -639,6 +692,10 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === 'smart_dustbins' && (
+            <SmartDustbinMonitor adminId={profile.id} />
           )}
 
           {activeTab === 'vehicles' && (

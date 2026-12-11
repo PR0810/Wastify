@@ -23,6 +23,7 @@ import {
   MapPin,
   Clock,
   Bot,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -170,6 +171,13 @@ export function DashboardLayout({
           icon: <MapPin className="h-5 w-5 text-teal-500" />,
           isAction: true,
           actionType: 'admin-tab-drivers',
+        },
+        {
+          label: 'Smart Dustbins',
+          path: '/app?tab=smart_dustbins',
+          icon: <Trash2 className="h-5 w-5 text-emerald-600" />,
+          isAction: true,
+          actionType: 'admin-tab-smart_dustbins',
         },
       ];
     }
