@@ -49,7 +49,7 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [role, setRole] = useState<Profile['role']>('citizen');
-  const [accountType, setAccountType] = useState<'citizen' | 'ngo' | 'scrap_shop' | 'driver'>('citizen');
+  const [accountType, setAccountType] = useState<'citizen' | 'ngo' | 'scrap_shop' | 'driver' | 'admin'>('citizen');
   const [shopName, setShopName] = useState('');
   const [shopLocation, setShopLocation] = useState('');
   const [detectingShopLoc, setDetectingShopLoc] = useState(false);
@@ -395,12 +395,13 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
                   Account Type
                 </label>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {[
                     { id: 'citizen', label: 'Citizen', icon: '👤', dbRole: 'citizen' },
                     { id: 'ngo', label: 'NGO / Recycler', icon: '🤝', dbRole: 'ngo' },
                     { id: 'scrap_shop', label: 'Scrap Shop', icon: '🏪', dbRole: 'ngo' },
                     { id: 'driver', label: 'Driver', icon: '🚛', dbRole: 'driver' },
+                    { id: 'admin', label: 'Admin', icon: '🛡️', dbRole: 'admin' },
                   ].map((r) => (
                     <button
                       key={r.id}
