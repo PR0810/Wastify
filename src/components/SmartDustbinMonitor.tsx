@@ -58,6 +58,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
+  const [dbErrorMessage, setDbErrorMessage] = useState<string | null>(null);
   const [alertFilter, setAlertFilter] = useState<'All' | 'New' | 'Acknowledged' | 'Resolved'>('All');
   const [wasteFilter, setWasteFilter] = useState<'All' | SmartDustbin['waste_type']>('All');
 
@@ -79,36 +80,144 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
 
   const loadDustbinData = useCallback(async () => {
     const [binsRes, alertsRes, readingsRes] = await Promise.all([
-      supabase.from('smart_dustbins').select('*').order('fill_percentage', { ascending: false }),
-      supabase.from('dustbin_alerts').select('*').order('created_at', { ascending: false }),
-      supabase.from('dustbin_readings').select('*').order('recorded_at', { ascending: false }).limit(100),
+      supabase.from('smart_dustbins').select('*'),
+      supabase.from('dustbin_alerts').select('*'),
+      supabase.from('dustbin_readings').select('*').limit(200),
     ]);
 
-    if (
-      binsRes.error &&
-      (binsRes.error.code === '42P01' ||
-        binsRes.error.code === 'PGRST205' ||
-        binsRes.error.message.includes('smart_dustbins'))
-    ) {
+    const binsMissing =
+      !!binsRes.error &&
+      (binsRes.error.code === '42P01' || binsRes.error.code === 'PGRST205');
+    const readingsMissing =
+      !!readingsRes.error &&
+      (readingsRes.error.code === '42P01' || readingsRes.error.code === 'PGRST205');
+
+    if (binsMissing && readingsMissing) {
+      setDbErrorMessage(binsRes.error?.message || readingsRes.error?.message || 'Tables not found');
       setSchemaMissing(true);
       setLoading(false);
       return;
     }
 
     setSchemaMissing(false);
-    setDustbins((binsRes.data as SmartDustbin[]) ?? []);
-    setAlerts((alertsRes.data as DustbinAlert[]) ?? []);
+    setDbErrorMessage(null);
+
+    type AnyRow = Record<string, unknown>;
+    const rawBins = (binsRes.data as AnyRow[]) ?? [];
+    const rawReadings = (readingsRes.data as AnyRow[]) ?? [];
+    const rawAlerts = (alertsRes.data as AnyRow[]) ?? [];
 
     const readingMap: Record<string, { weight?: number | null; distance_cm?: number | null }> = {};
-    for (const r of (readingsRes.data as Array<{ dustbin_id: string; distance_cm?: number | null; weight_kg?: number | null; weight?: number | null }>) ?? []) {
-      if (!readingMap[r.dustbin_id]) {
-        readingMap[r.dustbin_id] = {
-          weight: r.weight_kg ?? r.weight ?? null,
-          distance_cm: r.distance_cm ?? null,
+    // Sort readings newest-first by recorded_at / created_at
+    const sortedReadings = [...rawReadings].sort((a, b) => {
+      const ta = new Date(String(a.recorded_at ?? a.created_at ?? 0)).getTime();
+      const tb = new Date(String(b.recorded_at ?? b.created_at ?? 0)).getTime();
+      return tb - ta;
+    });
+
+    for (const r of sortedReadings) {
+      const key = String(r.dustbin_id ?? r.dustbin_code ?? r.bin_id ?? '');
+      if (key && !readingMap[key]) {
+        const w = r.weight_kg ?? r.weight;
+        const d = r.distance_cm ?? r.distance ?? r.sensor_distance_cm;
+        readingMap[key] = {
+          weight: w !== undefined && w !== null ? Number(w) : null,
+          distance_cm: d !== undefined && d !== null ? Number(d) : null,
         };
       }
     }
     setLatestReadings(readingMap);
+
+    let normalizedBins: SmartDustbin[] = rawBins.map((b) => {
+      const code = String(b.dustbin_code ?? b.dustbin_id ?? b.bin_id ?? b.id ?? 'BIN');
+      const id = String(b.id ?? code);
+      const fill = Math.round(Number(b.fill_percentage ?? b.fill_level ?? b.fill ?? 0));
+      const distRaw = b.sensor_distance_cm ?? b.distance_cm ?? b.distance ?? readingMap[id]?.distance_cm ?? readingMap[code]?.distance_cm ?? null;
+      const wRaw = b.weight_kg ?? b.weight ?? readingMap[id]?.weight ?? readingMap[code]?.weight ?? null;
+      const wasteRaw = String(b.waste_type ?? 'Dry');
+      const wasteTypeNorm: SmartDustbin['waste_type'] =
+        wasteRaw === 'Wet' || wasteRaw === 'E-Waste' || wasteRaw === 'Sanitary' ? wasteRaw : 'Dry';
+
+      const binObj: SmartDustbin & { weight_kg?: number | null } = {
+        id,
+        dustbin_code: code,
+        location_name: String(b.location_name ?? b.location ?? b.address ?? 'Smart Bin Location'),
+        latitude: Number(b.latitude ?? 28.6139),
+        longitude: Number(b.longitude ?? 77.209),
+        waste_type: wasteTypeNorm,
+        fill_percentage: Math.max(0, Math.min(100, fill)),
+        connection_status: String(b.connection_status ?? 'Online') === 'Offline' ? 'Offline' : 'Online',
+        sensor_distance_cm: distRaw !== null && distRaw !== undefined ? Number(distRaw) : null,
+        bin_height_cm: Number(b.bin_height_cm ?? 100),
+        device_id: String(b.device_id ?? ''),
+        last_updated: String(b.last_updated ?? b.updated_at ?? b.recorded_at ?? b.created_at ?? new Date().toISOString()),
+        created_at: String(b.created_at ?? new Date().toISOString()),
+        weight_kg: wRaw !== null && wRaw !== undefined ? Number(wRaw) : null,
+      };
+      return binObj;
+    });
+
+    // Fallback: if smart_dustbins is empty/missing but dustbin_readings has rows (e.g. WB001)
+    if (normalizedBins.length === 0 && sortedReadings.length > 0) {
+      const seenCodes = new Set<string>();
+      normalizedBins = sortedReadings
+        .filter((r) => {
+          const code = String(r.dustbin_code ?? r.dustbin_id ?? r.bin_id ?? '');
+          if (!code || seenCodes.has(code)) return false;
+          seenCodes.add(code);
+          return true;
+        })
+        .map((r) => {
+          const code = String(r.dustbin_code ?? r.dustbin_id ?? r.bin_id ?? 'BIN');
+          const fill = Math.round(Number(r.fill_percentage ?? r.fill_level ?? r.fill ?? 0));
+          const distRaw = r.distance_cm ?? r.distance ?? r.sensor_distance_cm ?? null;
+          const wRaw = r.weight_kg ?? r.weight ?? null;
+          const binObj: SmartDustbin & { weight_kg?: number | null } = {
+            id: String(r.id ?? code),
+            dustbin_code: code,
+            location_name: String(r.location_name ?? r.location ?? 'ESP32 Connected Bin'),
+            latitude: Number(r.latitude ?? 28.6139),
+            longitude: Number(r.longitude ?? 77.209),
+            waste_type: 'Dry',
+            fill_percentage: Math.max(0, Math.min(100, fill)),
+            connection_status: String(r.connection_status ?? 'Online') === 'Offline' ? 'Offline' : 'Online',
+            sensor_distance_cm: distRaw !== null && distRaw !== undefined ? Number(distRaw) : null,
+            bin_height_cm: 100,
+            device_id: String(r.device_id ?? ''),
+            last_updated: String(r.recorded_at ?? r.updated_at ?? r.created_at ?? new Date().toISOString()),
+            created_at: String(r.created_at ?? new Date().toISOString()),
+            weight_kg: wRaw !== null && wRaw !== undefined ? Number(wRaw) : null,
+          };
+          return binObj;
+        });
+    }
+
+    normalizedBins.sort((a, b) => b.fill_percentage - a.fill_percentage);
+    setDustbins(normalizedBins);
+
+    const normalizedAlerts: DustbinAlert[] = rawAlerts.map((a) => ({
+      id: String(a.id),
+      dustbin_id: String(a.dustbin_id ?? ''),
+      dustbin_code: String(a.dustbin_code ?? a.dustbin_id ?? 'BIN'),
+      location_name: String(a.location_name ?? a.location ?? 'Smart Bin'),
+      fill_percentage: Math.round(Number(a.fill_percentage ?? a.fill_level ?? 0)),
+      alert_type: String(a.alert_type) === 'Warning' ? 'Warning' : 'Critical',
+      status:
+        String(a.status) === 'Resolved'
+          ? 'Resolved'
+          : String(a.status) === 'Acknowledged'
+          ? 'Acknowledged'
+          : 'New',
+      acknowledged_by: a.acknowledged_by ? String(a.acknowledged_by) : null,
+      resolved_by: a.resolved_by ? String(a.resolved_by) : null,
+      created_at: String(a.created_at ?? new Date().toISOString()),
+      updated_at: String(a.updated_at ?? a.created_at ?? new Date().toISOString()),
+    }));
+    normalizedAlerts.sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+    setAlerts(normalizedAlerts);
+
     setLastSyncedAt(new Date());
     setLoading(false);
   }, []);
@@ -251,6 +360,9 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
               in your Supabase SQL Editor to enable real-time sensor readings, automatic alerts, and ESP32 integration.
             </p>
             <p className="text-[11px] text-amber-800 mt-2">{SETUP_SQL_SNIPPET}</p>
+            {dbErrorMessage && (
+              <p className="text-[11px] font-mono text-red-700 mt-1">Error: {dbErrorMessage}</p>
+            )}
           </div>
         </div>
         <button
