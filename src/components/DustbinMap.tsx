@@ -6,9 +6,9 @@ import type { SmartDustbin } from '@/lib/supabase';
 import { formatTimeAgo } from '@/lib/constants';
 
 function getBinColor(fillPercentage: number): { hex: string; label: string } {
-  if (fillPercentage >= 85) return { hex: '#dc2626', label: 'Critical' }; // Red
-  if (fillPercentage >= 70) return { hex: '#f97316', label: 'Warning' };  // Orange
-  return { hex: '#16a34a', label: 'Normal' };                             // Green
+  if (fillPercentage >= 85) return { hex: '#dc2626', label: 'Full' };        // Red
+  if (fillPercentage >= 70) return { hex: '#f97316', label: 'Almost Full' }; // Orange
+  return { hex: '#16a34a', label: 'Normal' };                                // Green
 }
 
 function createDustbinMarkerIcon(fillPercentage: number, isOnline: boolean) {

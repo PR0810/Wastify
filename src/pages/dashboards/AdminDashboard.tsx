@@ -119,7 +119,10 @@ export function AdminDashboard() {
       })
       .subscribe();
 
+    const binInterval = window.setInterval(loadCriticalBins, 30000);
+
     return () => {
+      window.clearInterval(binInterval);
       supabase.removeChannel(binChannel);
     };
   }, []);

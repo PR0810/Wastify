@@ -26,20 +26,20 @@ const SETUP_SQL_SNIPPET = `-- Run this in Supabase SQL Editor (from supabase/mig
 -- Creates smart_dustbins, dustbin_readings, dustbin_alerts, automatic alert trigger, and ESP32 RPC.`;
 
 function getFillSeverity(fill: number): {
-  label: 'Normal' | 'Warning' | 'Critical';
+  label: 'Normal' | 'Almost Full' | 'Full';
   badgeClass: string;
   barClass: string;
 } {
   if (fill >= 85) {
     return {
-      label: 'Critical',
+      label: 'Full',
       badgeClass: 'bg-red-100 text-red-800 border-red-300',
       barClass: 'bg-red-600',
     };
   }
   if (fill >= 70) {
     return {
-      label: 'Warning',
+      label: 'Almost Full',
       badgeClass: 'bg-orange-100 text-orange-800 border-orange-300',
       barClass: 'bg-orange-500',
     };
@@ -54,6 +54,8 @@ function getFillSeverity(fill: number): {
 export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   const [dustbins, setDustbins] = useState<SmartDustbin[]>([]);
   const [alerts, setAlerts] = useState<DustbinAlert[]>([]);
+  const [latestReadings, setLatestReadings] = useState<Record<string, { weight?: number | null; distance_cm?: number | null }>>({});
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [alertFilter, setAlertFilter] = useState<'All' | 'New' | 'Acknowledged' | 'Resolved'>('All');
@@ -76,9 +78,10 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   const [formError, setFormError] = useState<string | null>(null);
 
   const loadDustbinData = useCallback(async () => {
-    const [binsRes, alertsRes] = await Promise.all([
+    const [binsRes, alertsRes, readingsRes] = await Promise.all([
       supabase.from('smart_dustbins').select('*').order('fill_percentage', { ascending: false }),
       supabase.from('dustbin_alerts').select('*').order('created_at', { ascending: false }),
+      supabase.from('dustbin_readings').select('*').order('recorded_at', { ascending: false }).limit(100),
     ]);
 
     if (
@@ -95,6 +98,18 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
     setSchemaMissing(false);
     setDustbins((binsRes.data as SmartDustbin[]) ?? []);
     setAlerts((alertsRes.data as DustbinAlert[]) ?? []);
+
+    const readingMap: Record<string, { weight?: number | null; distance_cm?: number | null }> = {};
+    for (const r of (readingsRes.data as Array<{ dustbin_id: string; distance_cm?: number | null; weight_kg?: number | null; weight?: number | null }>) ?? []) {
+      if (!readingMap[r.dustbin_id]) {
+        readingMap[r.dustbin_id] = {
+          weight: r.weight_kg ?? r.weight ?? null,
+          distance_cm: r.distance_cm ?? null,
+        };
+      }
+    }
+    setLatestReadings(readingMap);
+    setLastSyncedAt(new Date());
     setLoading(false);
   }, []);
 
@@ -119,7 +134,13 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
       )
       .subscribe();
 
+    // Auto-refresh every 30 seconds + Supabase Realtime
+    const pollInterval = window.setInterval(() => {
+      loadDustbinData();
+    }, 30000);
+
     return () => {
+      window.clearInterval(pollInterval);
       supabase.removeChannel(channel);
     };
   }, [loadDustbinData]);
@@ -254,10 +275,18 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
             <span>Smart Dustbin Monitoring & Alert Management</span>
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Real-time IoT fill-level monitoring via Supabase Realtime & ESP32 Ultrasonic Sensors.
+            Real-time IoT fill-level monitoring via Supabase Realtime & ESP32 (Auto-refreshes every 30s • Synced {lastSyncedAt.toLocaleTimeString()}).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => loadDustbinData()}
+            className="btn-secondary text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Refresh</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowEspModal(true)}
@@ -316,10 +345,10 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 inline-block" /> Normal (0–69%)
             </span>
             <span className="flex items-center gap-1 text-orange-700">
-              <span className="h-2.5 w-2.5 rounded-full bg-orange-500 inline-block" /> Warning (70–84%)
+              <span className="h-2.5 w-2.5 rounded-full bg-orange-500 inline-block" /> Almost Full (70–84%)
             </span>
             <span className="flex items-center gap-1 text-red-700">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-600 inline-block" /> Critical (85–100%)
+              <span className="h-2.5 w-2.5 rounded-full bg-red-600 inline-block" /> Full (85–100%)
             </span>
           </div>
         }
@@ -478,6 +507,9 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
             {filteredDustbins.map((bin) => {
               const sev = getFillSeverity(bin.fill_percentage);
               const isOnline = bin.connection_status === 'Online';
+              const binAny = bin as SmartDustbin & { weight_kg?: number | null; weight?: number | null };
+              const weightVal = binAny.weight_kg ?? binAny.weight ?? latestReadings[bin.id]?.weight ?? null;
+              const distVal = bin.sensor_distance_cm ?? latestReadings[bin.id]?.distance_cm ?? null;
               return (
                 <div
                   key={bin.id}
@@ -523,11 +555,24 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
+                    <div>
+                      <span className="text-slate-400">Weight:</span>{' '}
+                      <strong className="font-mono">
+                        {weightVal !== null && weightVal !== undefined ? `${weightVal} kg` : 'N/A'}
+                      </strong>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-slate-400">Distance:</span>{' '}
+                      <strong className="font-mono">
+                        {distVal !== null && distVal !== undefined ? `${distVal} cm` : 'N/A'}
+                      </strong>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-100">
                     <span>Updated {formatTimeAgo(bin.last_updated)}</span>
-                    {bin.sensor_distance_cm !== null && (
-                      <span className="font-mono">{bin.sensor_distance_cm} cm</span>
-                    )}
+                    <span>{new Date(bin.last_updated).toLocaleTimeString()}</span>
                   </div>
                 </div>
               );
