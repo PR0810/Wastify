@@ -698,7 +698,7 @@ export function AdminDashboard() {
           )}
 
           {activeTab === 'smart_dustbins' && (
-            <SmartDustbinMonitor adminId={profile.id} />
+            <SmartDustbinMonitor adminId={profile.id} drivers={drivers} />
           )}
 
           {activeTab === 'vehicles' && (

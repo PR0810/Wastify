@@ -25,6 +25,7 @@ import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/context/AuthContext';
 import {
   supabase,
+  dustbinSupabase,
   type WasteReport,
   type DriverAssignment,
   type Area,
@@ -106,6 +107,48 @@ export function DriverDashboard() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Realtime + 15s polling so driver immediately receives new Smart Dustbin & Citizen assignments
+  useEffect(() => {
+    if (!profile) return;
+    const channel = supabase
+      .channel(`driver-tasks-${profile.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'waste_reports', filter: `assigned_to=eq.${profile.id}` },
+        () => {
+          loadData();
+        }
+      )
+      .subscribe();
+    const interval = window.setInterval(loadData, 15000);
+    return () => {
+      window.clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [profile, loadData]);
+
+  async function handleCompleteSmartBinTask(report: WasteReport) {
+    const binMatch = report.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i);
+    const binCode = binMatch?.[1]?.trim();
+
+    await supabase.from('waste_reports').update({ status: 'resolved' }).eq('id', report.id);
+
+    if (binCode) {
+      await dustbinSupabase
+        .from('smart_dustbins')
+        .update({ fill_percentage: 0, last_updated: new Date().toISOString() })
+        .eq('dustbin_code', binCode);
+
+      await dustbinSupabase
+        .from('dustbin_alerts')
+        .update({ status: 'Resolved', resolved_by: profile?.id || 'driver', updated_at: new Date().toISOString() })
+        .eq('dustbin_code', binCode)
+        .in('status', ['New', 'Acknowledged']);
+    }
+
+    loadData();
+  }
 
   // GPS tracking
   const startTracking = useCallback(() => {
@@ -485,8 +528,48 @@ export function DriverDashboard() {
             </div>
           )}
 
+          {/* Smart Dustbin Pickup Notification Banner */}
+          {(() => {
+            const smartBinTasks = assignedReports.filter(
+              (r) => r.status !== 'resolved' && /\[SMART_BIN:\s*[^\]]+\]/i.test(r.description)
+            );
+            if (smartBinTasks.length === 0) return null;
+            return (
+              <div className="mb-4 rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 p-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-600 text-white animate-bounce">
+                      <Trash2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-extrabold text-amber-950">
+                        🔔 New Smart Dustbin Pickup Assigned ({smartBinTasks.length})
+                      </h4>
+                      <p className="text-xs text-amber-900 mt-0.5">
+                        {smartBinTasks.map((t) => {
+                          const code = t.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i)?.[1] || 'BIN';
+                          return `${code} (${t.address || 'Check location'})`;
+                        }).join(' • ')}
+                      </p>
+                    </div>
+                  </div>
+                  {smartBinTasks[0].latitude && smartBinTasks[0].longitude && (
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${smartBinTasks[0].latitude},${smartBinTasks[0].longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 shrink-0 text-center"
+                    >
+                      📍 Navigate to Bin
+                    </a>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           <div>
-            <h3 className="text-base font-bold text-slate-900 mb-3">Citizen Waste Pickup Requests</h3>
+            <h3 className="text-base font-bold text-slate-900 mb-3">Citizen & Smart Dustbin Pickup Requests</h3>
             {loading ? (
               <Spinner label="Loading tasks..." />
             ) : assignedReports.length === 0 ? (
@@ -498,7 +581,16 @@ export function DriverDashboard() {
             ) : (
               <div className="grid gap-3.5 sm:grid-cols-2">
                 {assignedReports.map((report) => {
-                  const cleanDesc = cleanFoodDescription(report.description);
+                  const smartBinMatch = report.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i);
+                  const isSmartBinTask = Boolean(smartBinMatch);
+                  const smartBinCode = smartBinMatch?.[1]?.trim();
+                  const cleanDesc = cleanFoodDescription(
+                    report.description
+                      .replace(/\[SMART_BIN:\s*[^\]]+\]/gi, '')
+                      .replace(/\[Fill:\s*[^\]]+\]/gi, '')
+                      .replace(/\[WasteType:\s*[^\]]+\]/gi, '')
+                      .trim()
+                  );
                   let statusBadgeClass = STATUS_COLORS[report.status] || 'bg-slate-100 text-slate-700';
                   let statusBadgeText = report.status.replace('_', ' ');
                   if (report.status === 'in_progress') {
@@ -516,7 +608,9 @@ export function DriverDashboard() {
                           <span className="text-2xl">{REPORT_TYPES.find((t) => t.id === report.type)?.icon}</span>
                           <div>
                             <p className="text-sm font-bold text-slate-900">
-                              {REPORT_TYPES.find((t) => t.id === report.type)?.label}
+                              {isSmartBinTask
+                                ? `🗑️ Smart Dustbin: ${smartBinCode}`
+                                : REPORT_TYPES.find((t) => t.id === report.type)?.label}
                             </p>
                             <p className="text-xs text-slate-400">{formatTimeAgo(report.created_at)}</p>
                           </div>
@@ -535,9 +629,21 @@ export function DriverDashboard() {
                       </p>
 
                       {report.address && (
-                        <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-800 font-medium">
-                          <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                          <span className="truncate">{report.address}</span>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-xs text-emerald-800 font-medium">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                            <span className="truncate">{report.address}</span>
+                          </div>
+                          {report.latitude && report.longitude && (
+                            <a
+                              href={`https://www.google.com/maps/dir/?api=1&destination=${report.latitude},${report.longitude}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 font-bold hover:underline shrink-0"
+                            >
+                              Navigate →
+                            </a>
+                          )}
                         </div>
                       )}
 
@@ -551,7 +657,17 @@ export function DriverDashboard() {
                               Accept & Start Route
                             </button>
                           )}
-                          {report.status === 'in_progress' && (
+                          {report.status === 'in_progress' && isSmartBinTask && (
+                            <button
+                              type="button"
+                              onClick={() => handleCompleteSmartBinTask(report)}
+                              className="btn-primary text-xs w-full py-2.5 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                              <span>Mark Bin Emptied / Collected</span>
+                            </button>
+                          )}
+                          {report.status === 'in_progress' && !isSmartBinTask && (
                             <div>
                               <button
                                 onClick={() => {
