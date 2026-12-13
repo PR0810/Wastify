@@ -15,7 +15,7 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react';
-import { supabase, type SmartDustbin, type DustbinAlert } from '@/lib/supabase';
+import { dustbinSupabase, type SmartDustbin, type DustbinAlert } from '@/lib/supabase';
 import { formatTimeAgo } from '@/lib/constants';
 import { StatCard, Section } from '@/components/ui/StatCard';
 import { Modal } from '@/components/ui/Modal';
@@ -26,49 +26,51 @@ const SETUP_SQL_SNIPPET = `CREATE TABLE IF NOT EXISTS public.smart_dustbins (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   dustbin_code text UNIQUE NOT NULL,
   location_name text NOT NULL,
-  latitude double precision NOT NULL,
-  longitude double precision NOT NULL,
-  waste_type text NOT NULL CHECK (waste_type IN ('Dry', 'Wet', 'E-Waste', 'Sanitary')),
+  latitude double precision NOT NULL DEFAULT 23.2599,
+  longitude double precision NOT NULL DEFAULT 77.4126,
+  waste_type text NOT NULL DEFAULT 'Dry' CHECK (waste_type IN ('Dry', 'Wet', 'E-Waste', 'Sanitary')),
   fill_percentage integer NOT NULL DEFAULT 0 CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
   connection_status text NOT NULL DEFAULT 'Offline' CHECK (connection_status IN ('Online', 'Offline')),
   sensor_distance_cm double precision,
   weight_kg double precision NOT NULL DEFAULT 0,
-  bin_height_cm double precision NOT NULL DEFAULT 100,
+  bin_height_cm double precision NOT NULL DEFAULT 20,
   device_id text DEFAULT '',
   last_updated timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS public.dustbin_readings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  dustbin_id uuid NOT NULL REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
-  fill_percentage integer NOT NULL CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
+  dustbin_id text,
+  fill_level double precision,
+  fill_percentage integer,
   distance_cm double precision,
+  weight_grams double precision DEFAULT 0,
   weight_kg double precision DEFAULT 0,
-  connection_status text NOT NULL DEFAULT 'Online' CHECK (connection_status IN ('Online', 'Offline')),
+  connection_status text NOT NULL DEFAULT 'Online',
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS public.dustbin_alerts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  dustbin_id uuid NOT NULL REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
+  dustbin_id uuid REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
   dustbin_code text NOT NULL,
   location_name text NOT NULL,
   fill_percentage integer NOT NULL CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
   alert_type text NOT NULL CHECK (alert_type IN ('Warning', 'Critical')),
   status text NOT NULL DEFAULT 'New' CHECK (status IN ('New', 'Acknowledged', 'Resolved')),
-  acknowledged_by uuid REFERENCES public.profiles(id),
-  resolved_by uuid REFERENCES public.profiles(id),
+  acknowledged_by text,
+  resolved_by text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.smart_dustbins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dustbin_readings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dustbin_alerts ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "admin_manage_smart_dustbins" ON public.smart_dustbins;
-CREATE POLICY "admin_manage_smart_dustbins" ON public.smart_dustbins FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
-DROP POLICY IF EXISTS "admin_manage_dustbin_readings" ON public.dustbin_readings;
-CREATE POLICY "admin_manage_dustbin_readings" ON public.dustbin_readings FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
-DROP POLICY IF EXISTS "admin_manage_dustbin_alerts" ON public.dustbin_alerts;
-CREATE POLICY "admin_manage_dustbin_alerts" ON public.dustbin_alerts FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
+DROP POLICY IF EXISTS "public_rw_smart_dustbins" ON public.smart_dustbins;
+CREATE POLICY "public_rw_smart_dustbins" ON public.smart_dustbins FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "public_rw_dustbin_readings" ON public.dustbin_readings;
+CREATE POLICY "public_rw_dustbin_readings" ON public.dustbin_readings FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "public_rw_dustbin_alerts" ON public.dustbin_alerts;
+CREATE POLICY "public_rw_dustbin_alerts" ON public.dustbin_alerts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 CREATE OR REPLACE FUNCTION public.handle_dustbin_reading_alert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_alert_type text; v_existing_id uuid;
 BEGIN
@@ -105,7 +107,7 @@ BEGIN
   ELSE RAISE EXCEPTION 'Provide either p_fill_percentage or p_distance_cm'; END IF;
   v_weight_kg := CASE WHEN p_weight_grams IS NOT NULL THEN ROUND((GREATEST(0, p_weight_grams) / 1000.0)::numeric, 3) ELSE v_bin.weight_kg END;
   UPDATE public.smart_dustbins SET fill_percentage = v_fill, sensor_distance_cm = COALESCE(p_distance_cm, sensor_distance_cm), weight_kg = v_weight_kg, device_id = COALESCE(NULLIF(p_device_id, ''), device_id), location_name = COALESCE(NULLIF(p_location_name, ''), location_name), connection_status = 'Online', last_updated = now() WHERE id = v_bin.id;
-  INSERT INTO public.dustbin_readings (dustbin_id, fill_percentage, distance_cm, weight_kg, connection_status) VALUES (v_bin.id, v_fill, p_distance_cm, v_weight_kg, 'Online');
+  INSERT INTO public.dustbin_readings (dustbin_id, fill_percentage, distance_cm, weight_kg, connection_status) VALUES (p_dustbin_code, v_fill, p_distance_cm, v_weight_kg, 'Online');
   RETURN jsonb_build_object('ok', true, 'dustbin_code', p_dustbin_code, 'fill_percentage', v_fill, 'weight_kg', v_weight_kg, 'recorded_at', now());
 END; $$;
 GRANT EXECUTE ON FUNCTION public.ingest_dustbin_reading(text, double precision, integer, text, double precision, text) TO anon, authenticated;`;
@@ -166,9 +168,9 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
 
   const loadDustbinData = useCallback(async () => {
     const [binsRes, alertsRes, readingsRes] = await Promise.all([
-      supabase.from('smart_dustbins').select('*'),
-      supabase.from('dustbin_alerts').select('*'),
-      supabase.from('dustbin_readings').select('*').limit(200),
+      dustbinSupabase.from('smart_dustbins').select('*'),
+      dustbinSupabase.from('dustbin_alerts').select('*'),
+      dustbinSupabase.from('dustbin_readings').select('*').limit(200),
     ]);
 
     const binsMissing =
@@ -311,7 +313,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   useEffect(() => {
     loadDustbinData();
 
-    const channel = supabase
+    const channel = dustbinSupabase
       .channel('smart-dustbins-realtime')
       .on(
         'postgres_changes',
@@ -336,12 +338,12 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
 
     return () => {
       window.clearInterval(pollInterval);
-      supabase.removeChannel(channel);
+      dustbinSupabase.removeChannel(channel);
     };
   }, [loadDustbinData]);
 
   async function handleAcknowledgeAlert(alertId: string) {
-    await supabase
+    await dustbinSupabase
       .from('dustbin_alerts')
       .update({
         status: 'Acknowledged',
@@ -353,7 +355,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   }
 
   async function handleResolveAlert(alertId: string) {
-    await supabase
+    await dustbinSupabase
       .from('dustbin_alerts')
       .update({
         status: 'Resolved',
@@ -381,7 +383,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
     }
 
     setSubmitting(true);
-    const { error } = await supabase.from('smart_dustbins').insert({
+    const { error } = await dustbinSupabase.from('smart_dustbins').insert({
       dustbin_code: dustbinCode.trim().toUpperCase(),
       location_name: locationName.trim(),
       latitude: latNum,
@@ -424,8 +426,9 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   const filteredAlerts =
     alertFilter === 'All' ? alerts : alerts.filter((a) => a.status === alertFilter);
 
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://YOUR_PROJECT.supabase.co';
-  const espEndpoint = `${supabaseUrl}/rest/v1/rpc/ingest_dustbin_reading`;
+  const dustbinDbUrl =
+    import.meta.env.VITE_DUSTBIN_SUPABASE_URL || 'https://diahbgpdrtibolfvxygy.supabase.co';
+  const espEndpoint = `${dustbinDbUrl}/rest/v1/rpc/ingest_dustbin_reading`;
 
   if (loading) return <Spinner label="Loading Smart Dustbin Monitoring..." />;
 
@@ -439,7 +442,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
               Smart Dustbin Database Tables Not Yet Created
             </h3>
             <p className="text-xs text-amber-900 mt-1 leading-relaxed">
-              Click <strong>Copy Full SQL</strong> below, paste it into your Supabase Dashboard (<code>ybztunnircxecgomnkgk</code>) → <strong>SQL Editor → New Query → Run</strong>, then click <strong>Retry Connection</strong>.
+              Click <strong>Copy Full SQL</strong> below, paste it into your Supabase Dashboard (<code>diahbgpdrtibolfvxygy</code>) → <strong>SQL Editor → New Query → Run</strong>, then click <strong>Retry Connection</strong>.
             </p>
             {dbErrorMessage && (
               <p className="text-[11px] font-mono text-red-700 mt-1">Error: {dbErrorMessage}</p>

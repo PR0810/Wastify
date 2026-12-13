@@ -7,8 +7,20 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-  detectSessionInUrl: true,
-  flowType: 'pkce',
+    detectSessionInUrl: true,
+    flowType: 'pkce',
+  },
+});
+
+const dustbinSupabaseUrl =
+  import.meta.env.VITE_DUSTBIN_SUPABASE_URL || 'https://diahbgpdrtibolfvxygy.supabase.co';
+const dustbinSupabaseAnonKey =
+  import.meta.env.VITE_DUSTBIN_SUPABASE_ANON_KEY || 'sb_publishable_GYtM9gm15iY9vnNw08KwGw_e67EhLpO';
+
+export const dustbinSupabase = createClient(dustbinSupabaseUrl, dustbinSupabaseAnonKey, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
   },
 });
 

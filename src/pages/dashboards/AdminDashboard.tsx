@@ -5,7 +5,7 @@ import { Modal } from '@/components/ui/Modal';
 import { StatCard, PageHeader, Section } from '@/components/ui/StatCard';
 import { Spinner, EmptyState } from '@/components/ui/Spinner';
 import { useAuth } from '@/context/AuthContext';
-import { supabase, type WasteReport, type Profile, type Area, type DriverAssignment, type VehicleLocation, type Reward, type SurplusFood } from '@/lib/supabase';
+import { supabase, dustbinSupabase, type WasteReport, type Profile, type Area, type DriverAssignment, type VehicleLocation, type Reward, type SurplusFood } from '@/lib/supabase';
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { SmartDustbinMonitor } from '@/components/SmartDustbinMonitor';
@@ -102,7 +102,7 @@ export function AdminDashboard() {
 
   useEffect(() => {
     const loadCriticalBins = async () => {
-      const { data, error } = await supabase
+      const { data, error } = await dustbinSupabase
         .from('smart_dustbins')
         .select('dustbin_code, location_name, fill_percentage')
         .gte('fill_percentage', 85);
@@ -112,7 +112,7 @@ export function AdminDashboard() {
     };
     loadCriticalBins();
 
-    const binChannel = supabase
+    const binChannel = dustbinSupabase
       .channel('admin-critical-bins-banner')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'smart_dustbins' }, () => {
         loadCriticalBins();
@@ -123,7 +123,7 @@ export function AdminDashboard() {
 
     return () => {
       window.clearInterval(binInterval);
-      supabase.removeChannel(binChannel);
+      dustbinSupabase.removeChannel(binChannel);
     };
   }, []);
 
