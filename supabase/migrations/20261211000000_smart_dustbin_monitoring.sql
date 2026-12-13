@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.smart_dustbins (
   fill_percentage integer NOT NULL DEFAULT 0 CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
   connection_status text NOT NULL DEFAULT 'Offline' CHECK (connection_status IN ('Online', 'Offline')),
   sensor_distance_cm double precision,
+  weight_kg double precision NOT NULL DEFAULT 0,
   bin_height_cm double precision NOT NULL DEFAULT 100,
   device_id text DEFAULT '',
   last_updated timestamptz NOT NULL DEFAULT now(),
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.dustbin_readings (
   dustbin_id uuid NOT NULL REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
   fill_percentage integer NOT NULL CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
   distance_cm double precision,
+  weight_kg double precision DEFAULT 0,
   connection_status text NOT NULL DEFAULT 'Online' CHECK (connection_status IN ('Online', 'Offline')),
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
@@ -122,12 +124,14 @@ CREATE TRIGGER trg_smart_dustbin_alert
   FOR EACH ROW
   EXECUTE FUNCTION public.handle_dustbin_reading_alert();
 
--- 5. ESP32 + Ultrasonic Sensor Ingestion RPC
+-- 5. ESP32 + Ultrasonic + Load Cell Sensor Ingestion RPC
 CREATE OR REPLACE FUNCTION public.ingest_dustbin_reading(
   p_dustbin_code text,
   p_distance_cm double precision DEFAULT NULL,
   p_fill_percentage integer DEFAULT NULL,
-  p_device_id text DEFAULT NULL
+  p_device_id text DEFAULT NULL,
+  p_weight_grams double precision DEFAULT NULL,
+  p_location_name text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -137,14 +141,29 @@ AS $$
 DECLARE
   v_bin public.smart_dustbins%ROWTYPE;
   v_fill integer;
+  v_weight_kg double precision;
 BEGIN
   SELECT * INTO v_bin
   FROM public.smart_dustbins
   WHERE dustbin_code = p_dustbin_code
   LIMIT 1;
 
+  -- Auto-register bin if ESP32 sends a new dustbin_code (e.g. WB001)
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Unknown dustbin_code: %', p_dustbin_code;
+    INSERT INTO public.smart_dustbins (
+      dustbin_code, location_name, latitude, longitude, waste_type, fill_percentage, connection_status, bin_height_cm, device_id
+    ) VALUES (
+      p_dustbin_code,
+      COALESCE(NULLIF(p_location_name, ''), 'ESP32 Smart Bin'),
+      23.2599,
+      77.4126,
+      'Dry',
+      0,
+      'Online',
+      20,
+      COALESCE(p_device_id, '')
+    )
+    RETURNING * INTO v_bin;
   END IF;
 
   IF p_fill_percentage IS NOT NULL THEN
@@ -155,27 +174,35 @@ BEGIN
     RAISE EXCEPTION 'Provide either p_fill_percentage or p_distance_cm';
   END IF;
 
+  v_weight_kg := CASE
+    WHEN p_weight_grams IS NOT NULL THEN ROUND((GREATEST(0, p_weight_grams) / 1000.0)::numeric, 3)
+    ELSE v_bin.weight_kg
+  END;
+
   UPDATE public.smart_dustbins
   SET fill_percentage = v_fill,
       sensor_distance_cm = COALESCE(p_distance_cm, sensor_distance_cm),
+      weight_kg = v_weight_kg,
       device_id = COALESCE(NULLIF(p_device_id, ''), device_id),
+      location_name = COALESCE(NULLIF(p_location_name, ''), location_name),
       connection_status = 'Online',
       last_updated = now()
   WHERE id = v_bin.id;
 
-  INSERT INTO public.dustbin_readings (dustbin_id, fill_percentage, distance_cm, connection_status)
-  VALUES (v_bin.id, v_fill, p_distance_cm, 'Online');
+  INSERT INTO public.dustbin_readings (dustbin_id, fill_percentage, distance_cm, weight_kg, connection_status)
+  VALUES (v_bin.id, v_fill, p_distance_cm, v_weight_kg, 'Online');
 
   RETURN jsonb_build_object(
     'ok', true,
     'dustbin_code', p_dustbin_code,
     'fill_percentage', v_fill,
+    'weight_kg', v_weight_kg,
     'recorded_at', now()
   );
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.ingest_dustbin_reading(text, double precision, integer, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ingest_dustbin_reading(text, double precision, integer, text, double precision, text) TO anon, authenticated;
 
 -- 6. Enable Supabase Realtime
 DO $$

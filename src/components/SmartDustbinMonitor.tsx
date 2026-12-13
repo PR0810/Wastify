@@ -22,8 +22,93 @@ import { Modal } from '@/components/ui/Modal';
 import { EmptyState, Spinner } from '@/components/ui/Spinner';
 import { DustbinMap } from '@/components/DustbinMap';
 
-const SETUP_SQL_SNIPPET = `-- Run this in Supabase SQL Editor (from supabase/migrations/20261211000000_smart_dustbin_monitoring.sql)
--- Creates smart_dustbins, dustbin_readings, dustbin_alerts, automatic alert trigger, and ESP32 RPC.`;
+const SETUP_SQL_SNIPPET = `CREATE TABLE IF NOT EXISTS public.smart_dustbins (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  dustbin_code text UNIQUE NOT NULL,
+  location_name text NOT NULL,
+  latitude double precision NOT NULL,
+  longitude double precision NOT NULL,
+  waste_type text NOT NULL CHECK (waste_type IN ('Dry', 'Wet', 'E-Waste', 'Sanitary')),
+  fill_percentage integer NOT NULL DEFAULT 0 CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
+  connection_status text NOT NULL DEFAULT 'Offline' CHECK (connection_status IN ('Online', 'Offline')),
+  sensor_distance_cm double precision,
+  weight_kg double precision NOT NULL DEFAULT 0,
+  bin_height_cm double precision NOT NULL DEFAULT 100,
+  device_id text DEFAULT '',
+  last_updated timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.dustbin_readings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  dustbin_id uuid NOT NULL REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
+  fill_percentage integer NOT NULL CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
+  distance_cm double precision,
+  weight_kg double precision DEFAULT 0,
+  connection_status text NOT NULL DEFAULT 'Online' CHECK (connection_status IN ('Online', 'Offline')),
+  recorded_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.dustbin_alerts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  dustbin_id uuid NOT NULL REFERENCES public.smart_dustbins(id) ON DELETE CASCADE,
+  dustbin_code text NOT NULL,
+  location_name text NOT NULL,
+  fill_percentage integer NOT NULL CHECK (fill_percentage >= 0 AND fill_percentage <= 100),
+  alert_type text NOT NULL CHECK (alert_type IN ('Warning', 'Critical')),
+  status text NOT NULL DEFAULT 'New' CHECK (status IN ('New', 'Acknowledged', 'Resolved')),
+  acknowledged_by uuid REFERENCES public.profiles(id),
+  resolved_by uuid REFERENCES public.profiles(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.smart_dustbins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dustbin_readings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dustbin_alerts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "admin_manage_smart_dustbins" ON public.smart_dustbins;
+CREATE POLICY "admin_manage_smart_dustbins" ON public.smart_dustbins FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
+DROP POLICY IF EXISTS "admin_manage_dustbin_readings" ON public.dustbin_readings;
+CREATE POLICY "admin_manage_dustbin_readings" ON public.dustbin_readings FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
+DROP POLICY IF EXISTS "admin_manage_dustbin_alerts" ON public.dustbin_alerts;
+CREATE POLICY "admin_manage_dustbin_alerts" ON public.dustbin_alerts FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
+CREATE OR REPLACE FUNCTION public.handle_dustbin_reading_alert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_alert_type text; v_existing_id uuid;
+BEGIN
+  IF NEW.fill_percentage >= 85 THEN v_alert_type := 'Critical';
+  ELSIF NEW.fill_percentage >= 70 THEN v_alert_type := 'Warning';
+  ELSE RETURN NEW; END IF;
+  IF v_alert_type = 'Critical' THEN
+    UPDATE public.dustbin_alerts SET status = 'Resolved', updated_at = now()
+    WHERE dustbin_id = NEW.id AND alert_type = 'Warning' AND status IN ('New', 'Acknowledged');
+  END IF;
+  SELECT id INTO v_existing_id FROM public.dustbin_alerts
+  WHERE dustbin_id = NEW.id AND alert_type = v_alert_type AND status IN ('New', 'Acknowledged') LIMIT 1;
+  IF v_existing_id IS NOT NULL THEN
+    UPDATE public.dustbin_alerts SET fill_percentage = NEW.fill_percentage, location_name = NEW.location_name, updated_at = now() WHERE id = v_existing_id;
+  ELSE
+    INSERT INTO public.dustbin_alerts (dustbin_id, dustbin_code, location_name, fill_percentage, alert_type, status)
+    VALUES (NEW.id, NEW.dustbin_code, NEW.location_name, NEW.fill_percentage, v_alert_type, 'New');
+  END IF;
+  RETURN NEW;
+END; $$;
+DROP TRIGGER IF EXISTS trg_smart_dustbin_alert ON public.smart_dustbins;
+CREATE TRIGGER trg_smart_dustbin_alert AFTER INSERT OR UPDATE OF fill_percentage ON public.smart_dustbins FOR EACH ROW EXECUTE FUNCTION public.handle_dustbin_reading_alert();
+CREATE OR REPLACE FUNCTION public.ingest_dustbin_reading(p_dustbin_code text, p_distance_cm double precision DEFAULT NULL, p_fill_percentage integer DEFAULT NULL, p_device_id text DEFAULT NULL, p_weight_grams double precision DEFAULT NULL, p_location_name text DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_bin public.smart_dustbins%ROWTYPE; v_fill integer; v_weight_kg double precision;
+BEGIN
+  SELECT * INTO v_bin FROM public.smart_dustbins WHERE dustbin_code = p_dustbin_code LIMIT 1;
+  IF NOT FOUND THEN
+    INSERT INTO public.smart_dustbins (dustbin_code, location_name, latitude, longitude, waste_type, fill_percentage, connection_status, bin_height_cm, device_id)
+    VALUES (p_dustbin_code, COALESCE(NULLIF(p_location_name, ''), 'ESP32 Smart Bin'), 23.2599, 77.4126, 'Dry', 0, 'Online', 20, COALESCE(p_device_id, ''))
+    RETURNING * INTO v_bin;
+  END IF;
+  IF p_fill_percentage IS NOT NULL THEN v_fill := GREATEST(0, LEAST(100, p_fill_percentage));
+  ELSIF p_distance_cm IS NOT NULL AND v_bin.bin_height_cm > 0 THEN v_fill := GREATEST(0, LEAST(100, ROUND(((v_bin.bin_height_cm - p_distance_cm) / v_bin.bin_height_cm) * 100)::integer));
+  ELSE RAISE EXCEPTION 'Provide either p_fill_percentage or p_distance_cm'; END IF;
+  v_weight_kg := CASE WHEN p_weight_grams IS NOT NULL THEN ROUND((GREATEST(0, p_weight_grams) / 1000.0)::numeric, 3) ELSE v_bin.weight_kg END;
+  UPDATE public.smart_dustbins SET fill_percentage = v_fill, sensor_distance_cm = COALESCE(p_distance_cm, sensor_distance_cm), weight_kg = v_weight_kg, device_id = COALESCE(NULLIF(p_device_id, ''), device_id), location_name = COALESCE(NULLIF(p_location_name, ''), location_name), connection_status = 'Online', last_updated = now() WHERE id = v_bin.id;
+  INSERT INTO public.dustbin_readings (dustbin_id, fill_percentage, distance_cm, weight_kg, connection_status) VALUES (v_bin.id, v_fill, p_distance_cm, v_weight_kg, 'Online');
+  RETURN jsonb_build_object('ok', true, 'dustbin_code', p_dustbin_code, 'fill_percentage', v_fill, 'weight_kg', v_weight_kg, 'recorded_at', now());
+END; $$;
+GRANT EXECUTE ON FUNCTION public.ingest_dustbin_reading(text, double precision, integer, text, double precision, text) TO anon, authenticated;`;
 
 function getFillSeverity(fill: number): {
   label: 'Normal' | 'Almost Full' | 'Full';
@@ -66,6 +151,7 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEspModal, setShowEspModal] = useState(false);
   const [copiedEsp, setCopiedEsp] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   // Add Dustbin form
   const [dustbinCode, setDustbinCode] = useState('');
@@ -353,26 +439,35 @@ export function SmartDustbinMonitor({ adminId }: { adminId: string }) {
               Smart Dustbin Database Tables Not Yet Created
             </h3>
             <p className="text-xs text-amber-900 mt-1 leading-relaxed">
-              Run the migration file{' '}
-              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
-                supabase/migrations/20261211000000_smart_dustbin_monitoring.sql
-              </code>{' '}
-              in your Supabase SQL Editor to enable real-time sensor readings, automatic alerts, and ESP32 integration.
+              Click <strong>Copy Full SQL</strong> below, paste it into your Supabase Dashboard (<code>ybztunnircxecgomnkgk</code>) → <strong>SQL Editor → New Query → Run</strong>, then click <strong>Retry Connection</strong>.
             </p>
-            <p className="text-[11px] text-amber-800 mt-2">{SETUP_SQL_SNIPPET}</p>
             {dbErrorMessage && (
               <p className="text-[11px] font-mono text-red-700 mt-1">Error: {dbErrorMessage}</p>
             )}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={loadDustbinData}
-          className="btn-primary text-xs inline-flex items-center gap-1.5"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Retry Connection</span>
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(SETUP_SQL_SNIPPET);
+              setCopiedSql(true);
+              setTimeout(() => setCopiedSql(false), 2500);
+            }}
+            className="btn-secondary text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {copiedSql ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedSql ? 'SQL Copied! Paste in Supabase' : 'Copy Full SQL'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadDustbinData}
+            className="btn-primary text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry Connection</span>
+          </button>
+        </div>
       </div>
     );
   }
