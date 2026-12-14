@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Shield, MapPin, Trash2, Truck, Trophy, AlertCircle, CheckCircle2, Clock, Navigation, Award, Plus, Utensils, Bell, Camera, Eye, X, HeartHandshake, KeyRound } from 'lucide-react';
+import { Shield, MapPin, Trash2, Truck, Trophy, AlertCircle, CheckCircle2, Clock, Navigation, Award, Plus, Utensils, Bell, Camera, Eye, X, HeartHandshake, KeyRound, Users, Search } from 'lucide-react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { Modal } from '@/components/ui/Modal';
 import { StatCard, PageHeader, Section } from '@/components/ui/StatCard';
@@ -25,6 +25,7 @@ import {
 // ========= Admin Delete Helpers (localStorage backed) =========
 const DELETED_REPORTS_KEY = 'wastify_admin_deleted_reports';
 const DELETED_FOOD_KEY = 'wastify_admin_deleted_food';
+const DELETED_USERS_KEY = 'wastify_admin_deleted_users';
 
 function getDeletedIds(key: string): string[] {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
@@ -37,7 +38,9 @@ function addDeletedId(key: string, id: string) {
 
 export function AdminDashboard() {
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'smart_dustbins' | 'vehicles' | 'rewards' | 'learning'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'users' | 'smart_dustbins' | 'vehicles' | 'rewards' | 'learning'>('overview');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'citizen' | 'driver' | 'ngo' | 'scrap_shop'>('all');
+  const [userSearch, setUserSearch] = useState('');
   const [reports, setReports] = useState<(WasteReport & { driver?: Profile; reporter?: Profile })[]>([]);
   const [foodListings, setFoodListings] = useState<(SurplusFood & { citizen?: Profile; ngo?: Profile })[]>([]);
   const [drivers, setDrivers] = useState<Profile[]>([]);
@@ -72,7 +75,8 @@ export function AdminDashboard() {
     const deletedFoodIds = getDeletedIds(DELETED_FOOD_KEY);
     setReports(((reportsRes.data as (WasteReport & { driver?: Profile; reporter?: Profile })[]) ?? []).filter(r => r.description !== '[ADMIN_DELETED]' && !deletedReportIds.includes(r.id)));
     setFoodListings(((foodRes.data as (SurplusFood & { citizen?: Profile; ngo?: Profile })[]) ?? []).filter(f => f.description !== '[ADMIN_DELETED]' && !deletedFoodIds.includes(f.id)));
-    const profiles = (profilesRes.data as Profile[]) ?? [];
+    const deletedUserIds = getDeletedIds(DELETED_USERS_KEY);
+    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(p => !deletedUserIds.includes(p.id));
     setAllProfiles(profiles);
     setDrivers(profiles.filter(p => p.role === 'driver'));
     const allAreas = (areasRes.data as Area[]) ?? [];
@@ -167,6 +171,42 @@ export function AdminDashboard() {
     // Try DB soft-delete first, fallback to localStorage
     await supabase.from('surplus_food').update({ description: '[ADMIN_DELETED]' }).eq('id', foodId);
     addDeletedId(DELETED_FOOD_KEY, foodId);
+    loadData();
+  }
+
+  async function deleteUserAccount(targetUser: Profile) {
+    if (!profile || targetUser.id === profile.id) return;
+    const roleLabel = isScrapShop(targetUser.address)
+      ? 'Scrap Shop'
+      : targetUser.role.toUpperCase();
+    if (
+      !window.confirm(
+        `Are you sure you want to permanently delete ${roleLabel} account "${targetUser.full_name || 'User'}"?`
+      )
+    ) {
+      return;
+    }
+
+    // 1. Try secure backend RPC (deletes from profiles + auth.users)
+    const { error: rpcErr } = await supabase.rpc('admin_delete_user_account', {
+      target_user_id: targetUser.id,
+    });
+
+    // 2. Fallback direct profile delete if RPC not yet deployed
+    if (rpcErr) {
+      await supabase.from('profiles').delete().eq('id', targetUser.id);
+    }
+
+    // 3. Clean up any Scrap Shop registry row in areas
+    if (isScrapShop(targetUser.address)) {
+      await supabase
+        .from('areas')
+        .delete()
+        .eq('city', SCRAP_SHOP_AREA_CITY)
+        .eq('name', targetUser.id);
+    }
+
+    addDeletedId(DELETED_USERS_KEY, targetUser.id);
     loadData();
   }
 
@@ -326,6 +366,7 @@ export function AdminDashboard() {
           { id: 'food', label: `Food Donations (${availableFood})` },
           { id: 'drivers', label: 'Drivers & Areas' },
           { id: 'scrap_shops', label: `🏪 Scrap Shops (${scrapShops.length}${pendingScrapShopsCount > 0 ? ` • ${pendingScrapShopsCount} Pending` : ''})` },
+          { id: 'users', label: `👥 Users (${allProfiles.filter((p) => p.id !== profile.id).length})` },
           { id: 'smart_dustbins', label: '🗑️ Smart Dustbin Monitoring' },
           { id: 'vehicles', label: 'Vehicle Tracking' },
           { id: 'rewards', label: 'Rewards' },
@@ -698,6 +739,128 @@ export function AdminDashboard() {
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'users' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: 'All Users' },
+                    { id: 'citizen', label: 'Citizens' },
+                    { id: 'driver', label: 'Drivers' },
+                    { id: 'ngo', label: 'NGOs' },
+                    { id: 'scrap_shop', label: 'Scrap Shops' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setUserRoleFilter(f.id as typeof userRoleFilter)}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                        userRoleFilter === f.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search name or phone..."
+                    className="input pl-9 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const filteredUsers = allProfiles.filter((u) => {
+                  if (u.id === profile.id) return false;
+                  const uIsScrap = u.role === 'ngo' && isScrapShop(u.address);
+                  if (userRoleFilter === 'scrap_shop' && !uIsScrap) return false;
+                  if (userRoleFilter === 'ngo' && (u.role !== 'ngo' || uIsScrap)) return false;
+                  if (userRoleFilter === 'citizen' && u.role !== 'citizen') return false;
+                  if (userRoleFilter === 'driver' && u.role !== 'driver') return false;
+
+                  if (userSearch.trim()) {
+                    const q = userSearch.toLowerCase();
+                    return (
+                      (u.full_name || '').toLowerCase().includes(q) ||
+                      (u.phone || '').toLowerCase().includes(q) ||
+                      cleanNgoAddress(u.address).toLowerCase().includes(q)
+                    );
+                  }
+                  return true;
+                });
+
+                if (filteredUsers.length === 0) {
+                  return (
+                    <EmptyState
+                      icon={<Users className="h-10 w-10" />}
+                      title="No matching users found"
+                      message="Try switching the role filter or clearing the search box."
+                    />
+                  );
+                }
+
+                return (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredUsers.map((u) => {
+                      const uIsScrap = u.role === 'ngo' && isScrapShop(u.address);
+                      const roleBadge = uIsScrap
+                        ? '🏪 Scrap Shop'
+                        : u.role === 'ngo'
+                        ? '🤝 NGO'
+                        : u.role === 'driver'
+                        ? '🚛 Driver'
+                        : u.role === 'admin'
+                        ? '🛡️ Admin'
+                        : '👤 Citizen';
+                      const displayAddress = cleanNgoAddress(u.address);
+                      return (
+                        <div key={u.id} className="card-hover rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate">
+                                {uIsScrap ? extractShopName(u.address) || u.full_name || 'Scrap Shop' : u.full_name || 'Unnamed User'}
+                              </p>
+                              {uIsScrap && (
+                                <p className="text-xs text-slate-500">Owner: {u.full_name || 'N/A'}</p>
+                              )}
+                            </div>
+                            <span className="badge bg-slate-100 text-slate-800 border-slate-200 text-[10px] font-bold shrink-0">
+                              {roleBadge}
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-slate-600 space-y-1 bg-slate-50 rounded-xl p-2.5">
+                            <p>📞 {u.phone || 'No phone'}</p>
+                            {displayAddress && <p className="truncate">📍 {displayAddress}</p>}
+                            <p className="text-[11px] text-slate-400">
+                              Points: {u.points || 0} • Joined {new Date(u.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => deleteUserAccount(u)}
+                            className="w-full rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete Account</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
