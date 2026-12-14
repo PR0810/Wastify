@@ -36,6 +36,7 @@ import {
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { cleanFoodDescription, extractFoodOtp } from '@/lib/foodOtp';
+import { extractAiDispatchInfo, stripAiDispatchTag } from '@/lib/autoDispatchAgent';
 
 export function DriverDashboard() {
   const { profile } = useAuth();
@@ -568,6 +569,46 @@ export function DriverDashboard() {
             );
           })()}
 
+          {/* Citizen AI Auto-Dispatched Pickup Notification Banner */}
+          {(() => {
+            const citizenAiTasks = assignedReports.filter(
+              (r) => r.status !== 'resolved' && !/\[SMART_BIN:\s*[^\]]+\]/i.test(r.description)
+            );
+            if (citizenAiTasks.length === 0) return null;
+            return (
+              <div className="mb-4 rounded-2xl border-2 border-indigo-300 bg-gradient-to-r from-indigo-50 via-blue-50 to-indigo-50 p-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white animate-pulse">
+                      <AlertCircle className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-extrabold text-indigo-950">
+                        🤖 New Citizen Waste Pickup Assigned ({citizenAiTasks.length})
+                      </h4>
+                      <p className="text-xs text-indigo-900 mt-0.5">
+                        {citizenAiTasks
+                          .slice(0, 2)
+                          .map((t) => `${t.address || 'Citizen Location'}`)
+                          .join(' • ')}
+                      </p>
+                    </div>
+                  </div>
+                  {citizenAiTasks[0].latitude && citizenAiTasks[0].longitude && (
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${citizenAiTasks[0].latitude},${citizenAiTasks[0].longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 shrink-0 text-center"
+                    >
+                      📍 Navigate to Pickup
+                    </a>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           <div>
             <h3 className="text-base font-bold text-slate-900 mb-3">Citizen & Smart Dustbin Pickup Requests</h3>
             {loading ? (
@@ -584,12 +625,15 @@ export function DriverDashboard() {
                   const smartBinMatch = report.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i);
                   const isSmartBinTask = Boolean(smartBinMatch);
                   const smartBinCode = smartBinMatch?.[1]?.trim();
-                  const cleanDesc = cleanFoodDescription(
-                    report.description
-                      .replace(/\[SMART_BIN:\s*[^\]]+\]/gi, '')
-                      .replace(/\[Fill:\s*[^\]]+\]/gi, '')
-                      .replace(/\[WasteType:\s*[^\]]+\]/gi, '')
-                      .trim()
+                  const aiDispatchInfo = extractAiDispatchInfo(report.description);
+                  const cleanDesc = stripAiDispatchTag(
+                    cleanFoodDescription(
+                      report.description
+                        .replace(/\[SMART_BIN:\s*[^\]]+\]/gi, '')
+                        .replace(/\[Fill:\s*[^\]]+\]/gi, '')
+                        .replace(/\[WasteType:\s*[^\]]+\]/gi, '')
+                        .trim()
+                    )
                   );
                   let statusBadgeClass = STATUS_COLORS[report.status] || 'bg-slate-100 text-slate-700';
                   let statusBadgeText = report.status.replace('_', ' ');
@@ -619,6 +663,12 @@ export function DriverDashboard() {
                           {statusBadgeText}
                         </span>
                       </div>
+
+                      {aiDispatchInfo && (
+                        <div className="mt-2.5 inline-flex items-center gap-1 rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                          🤖 AI Auto-Dispatched ({aiDispatchInfo})
+                        </div>
+                      )}
 
                       {cleanDesc && (
                         <p className="mt-3 text-sm text-slate-600 line-clamp-2 bg-slate-50 p-2.5 rounded-lg italic">"{cleanDesc}"</p>

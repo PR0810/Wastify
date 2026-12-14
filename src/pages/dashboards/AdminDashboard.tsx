@@ -10,6 +10,7 @@ import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { SmartDustbinMonitor } from '@/components/SmartDustbinMonitor';
 import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
+import { extractAiDispatchInfo, stripAiDispatchTag } from '@/lib/autoDispatchAgent';
 import {
   isScrapShop,
   extractShopName,
@@ -799,7 +800,8 @@ export function AdminDashboard() {
 function AdminReportCard({ report, onAssign, onUpdate, onDelete }: { report: WasteReport & { driver?: Profile; reporter?: Profile }; onAssign: (r: WasteReport) => void; onUpdate: (id: string, status: WasteReport['status']) => void; onDelete: (id: string) => void }) {
   const reportType = REPORT_TYPES.find(t => t.id === report.type);
   const [showPhotoModal, setShowPhotoModal] = useState(false);
-  const cleanDesc = cleanFoodDescription(report.description);
+  const aiDispatchInfo = extractAiDispatchInfo(report.description);
+  const cleanDesc = stripAiDispatchTag(cleanFoodDescription(report.description));
 
   let statusBadgeLabel = report.status.replace('_', ' ');
   let statusBadgeClass = STATUS_COLORS[report.status] || 'bg-slate-100 text-slate-700';
@@ -1061,7 +1063,12 @@ function AssignReportModal({ open, onClose, report, drivers, onAssign }: {
         {report && (
           <div className="rounded-xl bg-slate-50 p-3 text-sm">
             <p className="font-semibold text-slate-900">{REPORT_TYPES.find(t => t.id === report.type)?.label}</p>
-            {report.description && <p className="mt-1 text-slate-600">{cleanFoodDescription(report.description)}</p>}
+            {extractAiDispatchInfo(report.description) && (
+              <p className="mt-1 text-[11px] font-bold text-indigo-700">
+                🤖 AI Auto-Dispatched: {extractAiDispatchInfo(report.description)}
+              </p>
+            )}
+            {report.description && <p className="mt-1 text-slate-600">{stripAiDispatchTag(cleanFoodDescription(report.description))}</p>}
             {report.address && <p className="mt-1 text-xs text-slate-400">{report.address}</p>}
           </div>
         )}

@@ -12,6 +12,7 @@ import { WASTE_TYPES, REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/c
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { CitizenChatbot, type ChatbotAction } from '@/components/CitizenChatbot';
 import { generateOtp, extractFoodOtp, cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
+import { findNearestDriverForReport, extractAiDispatchInfo, stripAiDispatchTag, type AutoDispatchResult } from '@/lib/autoDispatchAgent';
 import {
   NGO_CATEGORIES,
   extractListingCategory,
@@ -639,7 +640,8 @@ export function CitizenDashboard() {
 function ReportCard({ report }: { report: WasteReport }) {
   const reportType = REPORT_TYPES.find(t => t.id === report.type);
   const [showFull, setShowFull] = useState(false);
-  const cleanDesc = cleanFoodDescription(report.description);
+  const cleanDesc = stripAiDispatchTag(cleanFoodDescription(report.description));
+  const aiDispatchInfo = extractAiDispatchInfo(report.description);
   const otp = extractFoodOtp(report.description, report.id);
 
   let statusBadgeLabel = report.status.replace('_', ' ');
@@ -696,6 +698,12 @@ function ReportCard({ report }: { report: WasteReport }) {
             </button>
             <img src={report.photo_url} alt="Enlarged proof" className="w-full max-h-[70vh] object-contain rounded-xl mt-4" />
           </div>
+        </div>
+      )}
+
+      {aiDispatchInfo && (
+        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-[11px] font-bold text-indigo-800">
+          <span>🤖 AI Dispatched: {aiDispatchInfo}</span>
         </div>
       )}
 
@@ -987,6 +995,7 @@ function ReportWasteModal({ open, onClose, userId, onCreated }: { open: boolean;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedOtp, setSubmittedOtp] = useState<string | null>(null);
+  const [dispatchedDriver, setDispatchedDriver] = useState<AutoDispatchResult | null>(null);
 
   const fetchLiveLocation = useCallback(() => {
     if (!navigator.geolocation) {
@@ -1080,7 +1089,11 @@ function ReportWasteModal({ open, onClose, userId, onCreated }: { open: boolean;
     setLoading(true);
     setError(null);
     const otp = generateOtp();
-    const fullDescription = `[OTP: ${otp}] ${description.trim()}`;
+    const nearest = await findNearestDriverForReport(latitude, longitude);
+    const dispatchTag = nearest
+      ? `[AI_DISPATCH: ${nearest.driverName}${nearest.distanceKm !== null ? ` • ${nearest.distanceKm.toFixed(2)} km` : ''}] `
+      : '';
+    const fullDescription = `[OTP: ${otp}] ${dispatchTag}${description.trim()}`;
     const { error } = await supabase.from('waste_reports').insert({
       reporter_id: userId,
       type,
@@ -1089,16 +1102,19 @@ function ReportWasteModal({ open, onClose, userId, onCreated }: { open: boolean;
       latitude,
       longitude,
       photo_url: photoUrl,
-      status: 'pending',
+      assigned_to: nearest?.driverId ?? null,
+      status: nearest ? 'in_progress' : 'pending',
     });
     setLoading(false);
     if (error) { setError(error.message); return; }
     onCreated();
+    setDispatchedDriver(nearest);
     setSubmittedOtp(otp);
   }
 
   function handleCloseModal() {
     setSubmittedOtp(null);
+    setDispatchedDriver(null);
     setType('road_waste');
     setDescription('');
     setAddress('');
@@ -1118,9 +1134,24 @@ function ReportWasteModal({ open, onClose, userId, onCreated }: { open: boolean;
             <CheckCircle2 className="h-8 w-8" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Waste Report Sent to Admin!</h3>
+            <h3 className="text-lg font-bold text-slate-900">
+              {dispatchedDriver
+                ? '🤖 AI Agent Dispatched Nearest Driver!'
+                : 'Waste Report Submitted!'}
+            </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              Your roadside waste report has been sent to the municipal admin with auto-detected GPS location and photo.
+              {dispatchedDriver ? (
+                <>
+                  Our AI Auto-Dispatch Agent found the nearest driver{' '}
+                  <strong>{dispatchedDriver.driverName}</strong>
+                  {dispatchedDriver.distanceKm !== null
+                    ? ` (${dispatchedDriver.distanceKm.toFixed(2)} km away)`
+                    : ''}{' '}
+                  and sent them your pickup location directly—no admin wait needed!
+                </>
+              ) : (
+                'Your roadside waste report has been submitted with auto-detected GPS location and photo. No live driver is broadcasting GPS right now, so it is queued for the next available driver.'
+              )}
             </p>
           </div>
 
@@ -1274,7 +1305,7 @@ function ReportWasteModal({ open, onClose, userId, onCreated }: { open: boolean;
 
             )}
           </div>
-          <button type="submit" disabled={loading} className="btn-primary w-full">{loading ? 'Submitting...' : 'Submit Report to Admin'}</button>
+          <button type="submit" disabled={loading} className="btn-primary w-full">{loading ? 'Finding Nearest Driver & Submitting...' : 'Submit & Auto-Dispatch Nearest Driver'}</button>
         </form>
       )}
     </Modal>
@@ -1836,6 +1867,7 @@ function SurplusFoodModal({ open, onClose, userId, onCreated }: { open: boolean;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedOtp, setSubmittedOtp] = useState<string | null>(null);
+  const [dispatchedDriver, setDispatchedDriver] = useState<AutoDispatchResult | null>(null);
 
   const fetchLiveLocation = useCallback(() => {
     if (!navigator.geolocation) {
