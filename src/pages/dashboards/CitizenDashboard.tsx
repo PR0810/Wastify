@@ -371,8 +371,8 @@ export function CitizenDashboard() {
             key={tab.id}
             onClick={() => setActiveTab(tab.id as typeof activeTab)}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${activeTab === tab.id
-                ? 'border-emerald-600 text-emerald-700'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+              ? 'border-emerald-600 text-emerald-700'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
               }`}
           >
             {tab.label}
@@ -1550,8 +1550,8 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                     type="button"
                     onClick={() => setSelectedCategory(cat.id)}
                     className={`flex items-center gap-1.5 rounded-xl border p-2 text-left transition-all cursor-pointer ${isSelected
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-bold shadow-xs ring-1 ring-emerald-500'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-bold shadow-xs ring-1 ring-emerald-500'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                   >
                     <span className="text-lg">{cat.icon}</span>
@@ -1601,16 +1601,42 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                 </button>
               </div>
             ) : (
-              <label className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600 hover:border-emerald-400 hover:bg-emerald-50/40 cursor-pointer transition-colors">
-                <Camera className="h-4 w-4 text-emerald-600" />
-                <span>Upload Photo of Waste</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => e.target.files?.[0] && handlePhotoUpload(e.target.files[0])}
-                />
-              </label>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Gallery Upload */}
+                <label className="btn-secondary cursor-pointer py-2 px-4 text-xs font-bold flex items-center gap-2">
+                  <Camera className="h-4 w-4 text-emerald-600" />
+                  Upload from Gallery
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      if (file) handlePhotoUpload(file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+
+                {/* Camera Capture */}
+                <label className="btn-secondary cursor-pointer py-2 px-4 text-xs font-bold flex items-center gap-2">
+                  <Camera className="h-4 w-4 text-emerald-600" />
+                  Take Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      if (file) handlePhotoUpload(file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
             )}
           </div>
 
@@ -1670,8 +1696,8 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                   setSelectedShopId('');
                 }}
                 className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${sellMode === 'ngo'
-                    ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
                   }`}
               >
                 <p className="text-xs font-extrabold text-slate-900">🤝 Donate to NGO</p>
@@ -1681,8 +1707,8 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                 type="button"
                 onClick={() => setSellMode('scrap_shop')}
                 className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${sellMode === 'scrap_shop'
-                    ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
                   }`}
               >
                 <p className="text-xs font-extrabold text-slate-900">🏪 Sell to Scrap Shop</p>
@@ -1723,8 +1749,8 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                           type="button"
                           onClick={() => setSelectedShopId(shop.id)}
                           className={`w-full text-left rounded-xl border-2 p-2.5 transition-all cursor-pointer ${isPicked
-                              ? 'border-amber-600 bg-white shadow-xs ring-1 ring-amber-500'
-                              : 'border-slate-200 bg-white hover:border-amber-300'
+                            ? 'border-amber-600 bg-white shadow-xs ring-1 ring-amber-500'
+                            : 'border-slate-200 bg-white hover:border-amber-300'
                             }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1762,8 +1788,8 @@ function RecyclableModal({ open, onClose, userId, onCreated }: { open: boolean; 
                                 <span
                                   key={catId}
                                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold border ${catId === selectedCategory
-                                      ? 'bg-amber-100 border-amber-300 text-amber-950 font-bold'
-                                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                                    ? 'bg-amber-100 border-amber-300 text-amber-950 font-bold'
+                                    : 'bg-slate-50 border-slate-200 text-slate-600'
                                     }`}
                                 >
                                   {catLabel}: ₹{r}/kg
