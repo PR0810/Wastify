@@ -81,15 +81,34 @@ export function AdminDashboard() {
       allAreas.filter(a => a.city === DELETED_USER_AREA_CITY).map(a => a.name)
     );
     const deletedUserIds = getDeletedIds(DELETED_USERS_KEY);
-    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(
-      p => !deletedUserIds.includes(p.id) && !dbDeletedUserIds.has(p.id)
-    );
+    const allDeletedSet = new Set<string>([...deletedUserIds, ...dbDeletedUserIds]);
+
+    // Sync any previously local-deleted users into Supabase __DELETED_USER__ so AI Dispatch & login block apply everywhere
+    for (const localId of deletedUserIds) {
+      if (!dbDeletedUserIds.has(localId)) {
+        void supabase.from('areas').insert({
+          name: localId,
+          city: DELETED_USER_AREA_CITY,
+          boundary_geojson: { deleted: true, syncedAt: new Date().toISOString() },
+        });
+      }
+    }
+
+    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(p => !allDeletedSet.has(p.id));
     setAllProfiles(profiles);
     setDrivers(profiles.filter(p => p.role === 'driver'));
     setAreas(allAreas.filter(a => a.city !== SCRAP_SHOP_AREA_CITY && a.city !== DELETED_USER_AREA_CITY));
     setScrapShopAreas(allAreas.filter(a => a.city === SCRAP_SHOP_AREA_CITY));
-    setAssignments((assignRes.data as (DriverAssignment & { driver: Profile; area: Area })[]) ?? []);
-    setVehicles((vehiclesRes.data as (VehicleLocation & { driver: Profile })[]) ?? []);
+    setAssignments(
+      ((assignRes.data as (DriverAssignment & { driver: Profile; area: Area })[]) ?? []).filter(
+        a => !allDeletedSet.has(a.driver_id)
+      )
+    );
+    setVehicles(
+      ((vehiclesRes.data as (VehicleLocation & { driver: Profile })[]) ?? []).filter(
+        v => !allDeletedSet.has(v.driver_id)
+      )
+    );
     setRewards((rewardsRes.data as (Reward & { user: Profile })[]) ?? []);
     setLoading(false);
   }, []);
@@ -223,7 +242,10 @@ export function AdminDashboard() {
       });
     }
 
-    // 4. Clean up any Scrap Shop registry row in areas
+    // 4. Clean up any driver assignments or Scrap Shop registry rows
+    if (targetUser.role === 'driver') {
+      await supabase.from('driver_assignments').delete().eq('driver_id', targetUser.id);
+    }
     if (isScrapShop(targetUser.address)) {
       await supabase
         .from('areas')

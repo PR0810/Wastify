@@ -30,12 +30,28 @@ export async function findNearestDriverForReport(
   reportLat: number | null,
   reportLng: number | null
 ): Promise<AutoDispatchResult | null> {
-  const { data: vehiclesData } = await supabase
-    .from('vehicle_locations')
-    .select('*, driver:profiles!vehicle_locations_driver_id_fkey(*)')
-    .order('updated_at', { ascending: false });
+  const [{ data: vehiclesData }, { data: deletedRows }] = await Promise.all([
+    supabase
+      .from('vehicle_locations')
+      .select('*, driver:profiles!vehicle_locations_driver_id_fkey(*)')
+      .order('updated_at', { ascending: false }),
+    supabase.from('areas').select('name').eq('city', '__DELETED_USER__'),
+  ]);
 
-  const vehicles = (vehiclesData as (VehicleLocation & { driver?: Profile })[]) ?? [];
+  const deletedDriverIds = new Set(
+    ((deletedRows as Array<{ name: string }> | null) ?? []).map((r) => r.name)
+  );
+  // Also respect local deleted list if in same browser
+  try {
+    const localDel = JSON.parse(localStorage.getItem('wastify_admin_deleted_users') || '[]') as string[];
+    localDel.forEach((id) => deletedDriverIds.add(id));
+  } catch {
+    // ignore
+  }
+
+  const vehicles = ((vehiclesData as (VehicleLocation & { driver?: Profile })[]) ?? []).filter(
+    (v) => v.driver_id && !deletedDriverIds.has(v.driver_id) && (!v.driver || v.driver.role === 'driver')
+  );
 
   if (vehicles.length > 0) {
     if (reportLat !== null && reportLng !== null) {
@@ -72,9 +88,11 @@ export async function findNearestDriverForReport(
     .from('driver_assignments')
     .select('driver_id, driver:profiles!driver_assignments_driver_id_fkey(*)')
     .eq('status', 'active')
-    .limit(1);
+    .limit(10);
 
-  const activeAssign = (assignData as Array<{ driver_id: string; driver?: Profile }> | null)?.[0];
+  const activeAssign = ((assignData as Array<{ driver_id: string; driver?: Profile }> | null) ?? []).find(
+    (a) => a.driver_id && !deletedDriverIds.has(a.driver_id)
+  );
   if (activeAssign?.driver_id) {
     return {
       driverId: activeAssign.driver_id,
