@@ -48,7 +48,7 @@ export function DashboardLayout({
   children: ReactNode;
   navItems?: NavItem[];
 }) {
-  const { profile, signOut } = useAuth();
+  const { profile, session, signOut } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
@@ -515,7 +515,7 @@ export function DashboardLayout({
                 <span className="text-slate-500 flex items-center gap-1.5 font-medium">
                   <Mail className="h-3.5 w-3.5 text-slate-400" /> Email
                 </span>
-                <span className="font-bold text-slate-800">{profile.email}</span>
+                <span className="font-bold text-slate-800">{session?.user?.email || 'Not available'}</span>
               </div>
 
               {profile.age != null && (
