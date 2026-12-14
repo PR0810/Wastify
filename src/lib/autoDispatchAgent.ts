@@ -1,4 +1,4 @@
-import { supabase, type VehicleLocation, type Profile } from '@/lib/supabase';
+import { supabase, dustbinSupabase, type VehicleLocation, type Profile, type SmartDustbin } from '@/lib/supabase';
 
 export interface AutoDispatchResult {
   driverId: string;
@@ -95,4 +95,83 @@ export function extractAiDispatchInfo(description: string | null | undefined): s
 
 export function stripAiDispatchTag(description: string): string {
   return description.replace(/\[AI_DISPATCH:\s*[^\]]+\]/gi, '').trim();
+}
+
+const activeBinDispatches = new Set<string>();
+
+/**
+ * AI Auto-Dispatch for Overflowing Smart Dustbins (>= 85%):
+ * Checks for any Smart Dustbin at 85%+ without an active pickup task,
+ * finds the nearest driver, and automatically assigns the pickup without Admin intervention.
+ */
+export async function autoDispatchOverflowingDustbins(actorUserId: string): Promise<number> {
+  if (!actorUserId) return 0;
+
+  const { data: fullBinsData, error: binsErr } = await dustbinSupabase
+    .from('smart_dustbins')
+    .select('*')
+    .gte('fill_percentage', 85);
+
+  if (binsErr || !fullBinsData || fullBinsData.length === 0) return 0;
+
+  const fullBins = fullBinsData as SmartDustbin[];
+
+  // Fetch existing open smart-bin tasks to prevent duplicate assignments
+  const { data: openReports } = await supabase
+    .from('waste_reports')
+    .select('id, description')
+    .neq('status', 'resolved')
+    .ilike('description', '%[SMART_BIN:%');
+
+  const alreadyDispatchedCodes = new Set<string>();
+  for (const r of (openReports as Array<{ id: string; description: string }> | null) ?? []) {
+    const match = r.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i);
+    if (match?.[1]) alreadyDispatchedCodes.add(match[1].trim().toUpperCase());
+  }
+
+  let dispatchedCount = 0;
+
+  for (const bin of fullBins) {
+    const code = bin.dustbin_code.toUpperCase();
+    if (alreadyDispatchedCodes.has(code) || activeBinDispatches.has(code)) continue;
+
+    activeBinDispatches.add(code);
+    try {
+      const nearest = await findNearestDriverForReport(bin.latitude, bin.longitude);
+      if (!nearest) continue;
+
+      const distLabel = nearest.distanceKm !== null ? ` • ${nearest.distanceKm.toFixed(2)} km` : '';
+      const desc = `[SMART_BIN: ${bin.dustbin_code}] [Fill: ${bin.fill_percentage}%] [WasteType: ${bin.waste_type}] [AI_DISPATCH: ${nearest.driverName}${distLabel}] Smart Dustbin ${bin.dustbin_code} overflowed (${bin.fill_percentage}%). Auto-dispatched to nearest driver for collection at ${bin.location_name}.`;
+
+      const { error: insertErr } = await supabase.from('waste_reports').insert({
+        reporter_id: actorUserId,
+        type: 'overflowing_bin',
+        description: desc,
+        address: bin.location_name,
+        latitude: bin.latitude,
+        longitude: bin.longitude,
+        assigned_to: nearest.driverId,
+        status: 'in_progress',
+      });
+
+      if (!insertErr) {
+        alreadyDispatchedCodes.add(code);
+        dispatchedCount++;
+
+        await dustbinSupabase
+          .from('dustbin_alerts')
+          .update({
+            status: 'Acknowledged',
+            acknowledged_by: `AI_AUTO_DISPATCH:${nearest.driverName}`,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('dustbin_code', bin.dustbin_code)
+          .eq('status', 'New');
+      }
+    } finally {
+      activeBinDispatches.delete(code);
+    }
+  }
+
+  return dispatchedCount;
 }

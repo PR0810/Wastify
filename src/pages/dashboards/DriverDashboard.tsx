@@ -36,7 +36,7 @@ import {
 import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { cleanFoodDescription, extractFoodOtp } from '@/lib/foodOtp';
-import { extractAiDispatchInfo, stripAiDispatchTag } from '@/lib/autoDispatchAgent';
+import { extractAiDispatchInfo, stripAiDispatchTag, autoDispatchOverflowingDustbins } from '@/lib/autoDispatchAgent';
 
 export function DriverDashboard() {
   const { profile } = useAuth();
@@ -122,10 +122,34 @@ export function DriverDashboard() {
         }
       )
       .subscribe();
-    const interval = window.setInterval(loadData, 15000);
+    const interval = window.setInterval(async () => {
+      if (profile?.id) {
+        await autoDispatchOverflowingDustbins(profile.id);
+      }
+      loadData();
+    }, 15000);
+
+    // Also trigger auto-dispatch immediately on load and when smart_dustbins overflows
+    if (profile?.id) {
+      void autoDispatchOverflowingDustbins(profile.id).then((count) => {
+        if (count > 0) loadData();
+      });
+    }
+
+    const binChannel = dustbinSupabase
+      .channel(`driver-smart-bins-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'smart_dustbins' }, async () => {
+        if (profile?.id) {
+          const count = await autoDispatchOverflowingDustbins(profile.id);
+          if (count > 0) loadData();
+        }
+      })
+      .subscribe();
+
     return () => {
       window.clearInterval(interval);
       supabase.removeChannel(channel);
+      dustbinSupabase.removeChannel(binChannel);
     };
   }, [profile, loadData]);
 

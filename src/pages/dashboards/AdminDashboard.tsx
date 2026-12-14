@@ -10,7 +10,7 @@ import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { SmartDustbinMonitor } from '@/components/SmartDustbinMonitor';
 import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
-import { extractAiDispatchInfo, stripAiDispatchTag } from '@/lib/autoDispatchAgent';
+import { extractAiDispatchInfo, stripAiDispatchTag, autoDispatchOverflowingDustbins } from '@/lib/autoDispatchAgent';
 import {
   isScrapShop,
   extractShopName,
@@ -103,6 +103,9 @@ export function AdminDashboard() {
 
   useEffect(() => {
     const loadCriticalBins = async () => {
+      if (profile?.id) {
+        await autoDispatchOverflowingDustbins(profile.id);
+      }
       const { data, error } = await dustbinSupabase
         .from('smart_dustbins')
         .select('dustbin_code, location_name, fill_percentage')
