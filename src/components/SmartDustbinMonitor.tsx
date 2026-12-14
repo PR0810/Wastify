@@ -14,7 +14,6 @@ import {
   MapPin,
   Clock,
   RefreshCw,
-  Truck,
 } from 'lucide-react';
 import { supabase, dustbinSupabase, type SmartDustbin, type DustbinAlert, type Profile } from '@/lib/supabase';
 import { formatTimeAgo } from '@/lib/constants';
@@ -142,7 +141,6 @@ function getFillSeverity(fill: number): {
 
 export function SmartDustbinMonitor({
   adminId,
-  drivers = [],
 }: {
   adminId: string;
   drivers?: Profile[];
@@ -161,18 +159,6 @@ export function SmartDustbinMonitor({
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEspModal, setShowEspModal] = useState(false);
-  const [assignBin, setAssignBin] = useState<{
-    dustbin_code: string;
-    location_name: string;
-    fill_percentage: number;
-    waste_type: string;
-    latitude: number;
-    longitude: number;
-    alertId?: string;
-  } | null>(null);
-  const [selectedDriverId, setSelectedDriverId] = useState('');
-  const [assigningDriver, setAssigningDriver] = useState(false);
-  const [assignSuccessMsg, setAssignSuccessMsg] = useState<string | null>(null);
   const [copiedEsp, setCopiedEsp] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
@@ -406,51 +392,6 @@ export function SmartDustbinMonitor({
     loadDustbinData();
   }
 
-  async function handleAssignDriverSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!assignBin || !selectedDriverId) return;
-    setAssigningDriver(true);
-
-    const driverObj = drivers.find((d) => d.id === selectedDriverId);
-    const desc = `[SMART_BIN: ${assignBin.dustbin_code}] [Fill: ${assignBin.fill_percentage}%] [WasteType: ${assignBin.waste_type}] Smart Dustbin ${assignBin.dustbin_code} is ${assignBin.fill_percentage}% full. Collect waste from ${assignBin.location_name}.`;
-
-    const { error } = await supabase.from('waste_reports').insert({
-      reporter_id: adminId,
-      type: 'overflowing_bin',
-      description: desc,
-      address: assignBin.location_name,
-      latitude: assignBin.latitude,
-      longitude: assignBin.longitude,
-      assigned_to: selectedDriverId,
-      status: 'in_progress',
-    });
-
-    if (!error && assignBin.alertId) {
-      await dustbinSupabase
-        .from('dustbin_alerts')
-        .update({
-          status: 'Acknowledged',
-          acknowledged_by: adminId,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', assignBin.alertId);
-    }
-
-    setAssigningDriver(false);
-    if (error) {
-      alert('Failed to assign driver: ' + error.message);
-      return;
-    }
-
-    setAssignSuccessMsg(
-      `Driver ${driverObj?.full_name || 'Driver'} notified with location for ${assignBin.dustbin_code}!`
-    );
-    setAssignBin(null);
-    setSelectedDriverId('');
-    loadDustbinData();
-    setTimeout(() => setAssignSuccessMsg(null), 5000);
-  }
-
   async function handleAddDustbin(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
@@ -602,13 +543,6 @@ export function SmartDustbinMonitor({
       </div>
 
       {/* Immediate Critical Alert Banner (85%+) */}
-      {assignSuccessMsg && (
-        <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-900 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span>{assignSuccessMsg}</span>
-        </div>
-      )}
-
       {criticalBins.length > 0 && (
         <div className="rounded-2xl border-2 border-red-400 bg-red-50 p-4 shadow-sm">
           <div className="flex items-start gap-3">
@@ -749,28 +683,6 @@ export function SmartDustbinMonitor({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                    {alert.status !== 'Resolved' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const matchingBin = dustbins.find((b) => b.dustbin_code === alert.dustbin_code);
-                          setSelectedDriverId(drivers[0]?.id || '');
-                          setAssignBin({
-                            dustbin_code: alert.dustbin_code,
-                            location_name: alert.location_name,
-                            fill_percentage: alert.fill_percentage,
-                            waste_type: matchingBin?.waste_type || 'Dry',
-                            latitude: matchingBin?.latitude ?? 23.2599,
-                            longitude: matchingBin?.longitude ?? 77.4126,
-                            alertId: alert.id,
-                          });
-                        }}
-                        className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 transition-colors flex items-center gap-1 cursor-pointer"
-                      >
-                        <Truck className="h-3.5 w-3.5" />
-                        <span>Assign Driver</span>
-                      </button>
-                    )}
                     {alert.status === 'New' && (
                       <button
                         type="button"
@@ -899,31 +811,15 @@ export function SmartDustbinMonitor({
                     <span>{new Date(bin.last_updated).toLocaleTimeString()}</span>
                   </div>
 
-                  {bin.fill_percentage >= 70 && (
-                    dispatchedBinDrivers[bin.dustbin_code.toUpperCase()] ? (
-                      <div className="w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-[11px] font-bold text-indigo-800 flex items-center justify-center gap-1.5">
-                        <span>🤖 AI Auto-Dispatched: {dispatchedBinDrivers[bin.dustbin_code.toUpperCase()]}</span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedDriverId(drivers[0]?.id || '');
-                          setAssignBin({
-                            dustbin_code: bin.dustbin_code,
-                            location_name: bin.location_name,
-                            fill_percentage: bin.fill_percentage,
-                            waste_type: bin.waste_type,
-                            latitude: bin.latitude,
-                            longitude: bin.longitude,
-                          });
-                        }}
-                        className="w-full rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Truck className="h-3.5 w-3.5" />
-                        <span>Assign Driver to Collect</span>
-                      </button>
-                    )
+                  {bin.fill_percentage >= 85 && (
+                    <div className="w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-[11px] font-bold text-indigo-800 flex items-center justify-center gap-1.5">
+                      <span>
+                        🤖{' '}
+                        {dispatchedBinDrivers[bin.dustbin_code.toUpperCase()]
+                          ? `AI Auto-Dispatched: ${dispatchedBinDrivers[bin.dustbin_code.toUpperCase()]}`
+                          : 'AI Auto-Dispatching nearest driver...'}
+                      </span>
+                    </div>
                   )}
                 </div>
               );
@@ -1035,62 +931,6 @@ export function SmartDustbinMonitor({
             {submitting ? 'Registering...' : 'Register Smart Dustbin'}
           </button>
         </form>
-      </Modal>
-
-      {/* Assign Driver for Smart Dustbin Pickup Modal */}
-      <Modal
-        open={Boolean(assignBin)}
-        onClose={() => setAssignBin(null)}
-        title={`Assign Driver — ${assignBin?.dustbin_code || 'Smart Bin'}`}
-      >
-        {assignBin && (
-          <form onSubmit={handleAssignDriverSubmit} className="space-y-4">
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
-              <p>
-                <strong>Dustbin:</strong> {assignBin.dustbin_code} ({assignBin.waste_type}) •{' '}
-                <strong>Fill:</strong> {assignBin.fill_percentage}%
-              </p>
-              <p>
-                <strong>Location:</strong> {assignBin.location_name}
-              </p>
-              <p className="font-mono text-[11px] text-amber-800">
-                GPS: {assignBin.latitude.toFixed(5)}, {assignBin.longitude.toFixed(5)}
-              </p>
-            </div>
-
-            <div>
-              <label className="label">Select Driver to Notify & Dispatch *</label>
-              {drivers.length === 0 ? (
-                <p className="text-xs text-red-600">
-                  No registered drivers found. Ask a driver to sign up first.
-                </p>
-              ) : (
-                <select
-                  required
-                  value={selectedDriverId}
-                  onChange={(e) => setSelectedDriverId(e.target.value)}
-                  className="input"
-                >
-                  <option value="">-- Select Driver --</option>
-                  {drivers.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.full_name || 'Driver'} {d.phone ? `(${d.phone})` : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={assigningDriver || !selectedDriverId}
-              className="btn-primary w-full flex items-center justify-center gap-1.5"
-            >
-              <Truck className="h-4 w-4" />
-              <span>{assigningDriver ? 'Assigning...' : 'Assign & Notify Driver'}</span>
-            </button>
-          </form>
-        )}
       </Modal>
 
       {/* ESP32 + Ultrasonic Sensor Integration Modal */}
