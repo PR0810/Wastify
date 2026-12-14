@@ -54,7 +54,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
+  async function isUserDeletedByAdmin(userId: string): Promise<boolean> {
+    const { data } = await supabase
+      .from('areas')
+      .select('id')
+      .eq('city', '__DELETED_USER__')
+      .eq('name', userId)
+      .maybeSingle();
+    return Boolean(data);
+  }
+
   async function loadProfile(userId: string) {
+    const deleted = await isUserDeletedByAdmin(userId);
+    if (deleted) {
+      await supabase.auth.signOut();
+      setSession(null);
+      setProfile(null);
+      setLoading(false);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
@@ -90,8 +109,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signIn(email: string, password: string) {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error?.message ?? null };
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) return { error: error.message };
+    if (data.user) {
+      const deleted = await isUserDeletedByAdmin(data.user.id);
+      if (deleted) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setProfile(null);
+        return { error: 'This account has been deleted by the administrator.' };
+      }
+    }
+    return { error: null };
   }
 
   async function signUp(

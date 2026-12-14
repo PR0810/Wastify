@@ -26,6 +26,7 @@ import {
 const DELETED_REPORTS_KEY = 'wastify_admin_deleted_reports';
 const DELETED_FOOD_KEY = 'wastify_admin_deleted_food';
 const DELETED_USERS_KEY = 'wastify_admin_deleted_users';
+const DELETED_USER_AREA_CITY = '__DELETED_USER__';
 
 function getDeletedIds(key: string): string[] {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
@@ -75,12 +76,17 @@ export function AdminDashboard() {
     const deletedFoodIds = getDeletedIds(DELETED_FOOD_KEY);
     setReports(((reportsRes.data as (WasteReport & { driver?: Profile; reporter?: Profile })[]) ?? []).filter(r => r.description !== '[ADMIN_DELETED]' && !deletedReportIds.includes(r.id)));
     setFoodListings(((foodRes.data as (SurplusFood & { citizen?: Profile; ngo?: Profile })[]) ?? []).filter(f => f.description !== '[ADMIN_DELETED]' && !deletedFoodIds.includes(f.id)));
+    const allAreas = (areasRes.data as Area[]) ?? [];
+    const dbDeletedUserIds = new Set(
+      allAreas.filter(a => a.city === DELETED_USER_AREA_CITY).map(a => a.name)
+    );
     const deletedUserIds = getDeletedIds(DELETED_USERS_KEY);
-    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(p => !deletedUserIds.includes(p.id));
+    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(
+      p => !deletedUserIds.includes(p.id) && !dbDeletedUserIds.has(p.id)
+    );
     setAllProfiles(profiles);
     setDrivers(profiles.filter(p => p.role === 'driver'));
-    const allAreas = (areasRes.data as Area[]) ?? [];
-    setAreas(allAreas.filter(a => a.city !== SCRAP_SHOP_AREA_CITY));
+    setAreas(allAreas.filter(a => a.city !== SCRAP_SHOP_AREA_CITY && a.city !== DELETED_USER_AREA_CITY));
     setScrapShopAreas(allAreas.filter(a => a.city === SCRAP_SHOP_AREA_CITY));
     setAssignments((assignRes.data as (DriverAssignment & { driver: Profile; area: Area })[]) ?? []);
     setVehicles((vehiclesRes.data as (VehicleLocation & { driver: Profile })[]) ?? []);
@@ -197,7 +203,27 @@ export function AdminDashboard() {
       await supabase.from('profiles').delete().eq('id', targetUser.id);
     }
 
-    // 3. Clean up any Scrap Shop registry row in areas
+    // 3. Record global account deletion block in Supabase so user cannot log in from any device
+    const { data: existingDel } = await supabase
+      .from('areas')
+      .select('id')
+      .eq('city', DELETED_USER_AREA_CITY)
+      .eq('name', targetUser.id)
+      .maybeSingle();
+
+    if (!existingDel) {
+      await supabase.from('areas').insert({
+        name: targetUser.id,
+        city: DELETED_USER_AREA_CITY,
+        boundary_geojson: {
+          deleted: true,
+          deletedBy: profile.id,
+          deletedAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    // 4. Clean up any Scrap Shop registry row in areas
     if (isScrapShop(targetUser.address)) {
       await supabase
         .from('areas')
