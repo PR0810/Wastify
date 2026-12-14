@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { supabase, dustbinSupabase, type SmartDustbin, type DustbinAlert, type Profile } from '@/lib/supabase';
 import { formatTimeAgo } from '@/lib/constants';
+import { autoDispatchOverflowingDustbins, extractAiDispatchInfo } from '@/lib/autoDispatchAgent';
 import { StatCard, Section } from '@/components/ui/StatCard';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState, Spinner } from '@/components/ui/Spinner';
@@ -149,6 +150,7 @@ export function SmartDustbinMonitor({
   const [dustbins, setDustbins] = useState<SmartDustbin[]>([]);
   const [alerts, setAlerts] = useState<DustbinAlert[]>([]);
   const [latestReadings, setLatestReadings] = useState<Record<string, { weight?: number | null; distance_cm?: number | null }>>({});
+  const [dispatchedBinDrivers, setDispatchedBinDrivers] = useState<Record<string, string>>({});
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
@@ -186,10 +188,19 @@ export function SmartDustbinMonitor({
   const [formError, setFormError] = useState<string | null>(null);
 
   const loadDustbinData = useCallback(async () => {
-    const [binsRes, alertsRes, readingsRes] = await Promise.all([
+    if (adminId) {
+      await autoDispatchOverflowingDustbins(adminId);
+    }
+
+    const [binsRes, alertsRes, readingsRes, openTasksRes] = await Promise.all([
       dustbinSupabase.from('smart_dustbins').select('*'),
       dustbinSupabase.from('dustbin_alerts').select('*'),
       dustbinSupabase.from('dustbin_readings').select('*').limit(200),
+      supabase
+        .from('waste_reports')
+        .select('description, driver:profiles!waste_reports_assigned_to_fkey(full_name)')
+        .neq('status', 'resolved')
+        .ilike('description', '%[SMART_BIN:%'),
     ]);
 
     const binsMissing =
@@ -208,6 +219,16 @@ export function SmartDustbinMonitor({
 
     setSchemaMissing(false);
     setDbErrorMessage(null);
+
+    const dispatchMap: Record<string, string> = {};
+    for (const row of (openTasksRes.data as Array<{ description: string; driver?: { full_name?: string } | null }> | null) ?? []) {
+      const m = row.description.match(/\[SMART_BIN:\s*([^\]]+)\]/i);
+      if (m?.[1]) {
+        const aiInfo = extractAiDispatchInfo(row.description);
+        dispatchMap[m[1].trim().toUpperCase()] = aiInfo || row.driver?.full_name || 'Driver Assigned';
+      }
+    }
+    setDispatchedBinDrivers(dispatchMap);
 
     type AnyRow = Record<string, unknown>;
     const rawBins = (binsRes.data as AnyRow[]) ?? [];
@@ -879,24 +900,30 @@ export function SmartDustbinMonitor({
                   </div>
 
                   {bin.fill_percentage >= 70 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedDriverId(drivers[0]?.id || '');
-                        setAssignBin({
-                          dustbin_code: bin.dustbin_code,
-                          location_name: bin.location_name,
-                          fill_percentage: bin.fill_percentage,
-                          waste_type: bin.waste_type,
-                          latitude: bin.latitude,
-                          longitude: bin.longitude,
-                        });
-                      }}
-                      className="w-full rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Truck className="h-3.5 w-3.5" />
-                      <span>Assign Driver to Collect</span>
-                    </button>
+                    dispatchedBinDrivers[bin.dustbin_code.toUpperCase()] ? (
+                      <div className="w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-[11px] font-bold text-indigo-800 flex items-center justify-center gap-1.5">
+                        <span>🤖 AI Auto-Dispatched: {dispatchedBinDrivers[bin.dustbin_code.toUpperCase()]}</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDriverId(drivers[0]?.id || '');
+                          setAssignBin({
+                            dustbin_code: bin.dustbin_code,
+                            location_name: bin.location_name,
+                            fill_percentage: bin.fill_percentage,
+                            waste_type: bin.waste_type,
+                            latitude: bin.latitude,
+                            longitude: bin.longitude,
+                          });
+                        }}
+                        className="w-full rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Truck className="h-3.5 w-3.5" />
+                        <span>Assign Driver to Collect</span>
+                      </button>
+                    )
                   )}
                 </div>
               );

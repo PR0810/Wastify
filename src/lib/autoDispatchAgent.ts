@@ -102,6 +102,25 @@ export async function findNearestDriverForReport(
     };
   }
 
+  // Final fallback: pick any registered non-deleted driver from profiles
+  const { data: driverProfiles } = await supabase
+    .from('profiles')
+    .select('id, full_name, role')
+    .eq('role', 'driver')
+    .limit(15);
+
+  const validDriver = ((driverProfiles as Array<{ id: string; full_name: string; role: string }> | null) ?? []).find(
+    (d) => d.id && !deletedDriverIds.has(d.id)
+  );
+  if (validDriver) {
+    return {
+      driverId: validDriver.id,
+      driverName: validDriver.full_name || 'Driver',
+      distanceKm: null,
+      method: 'active_fallback',
+    };
+  }
+
   return null;
 }
 
