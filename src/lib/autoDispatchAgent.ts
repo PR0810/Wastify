@@ -121,6 +121,27 @@ export async function findNearestDriverForReport(
     };
   }
 
+  // Citizen-accessible fallback: read synced active driver roster from areas (readable by all authenticated users)
+  const { data: rosterRow } = await supabase
+    .from('areas')
+    .select('boundary_geojson')
+    .eq('city', '__ACTIVE_DRIVERS__')
+    .eq('name', 'roster')
+    .maybeSingle();
+
+  const rosterDrivers =
+    ((rosterRow?.boundary_geojson as { drivers?: Array<{ id: string; full_name: string }> } | null)
+      ?.drivers ?? []);
+  const rosterDriver = rosterDrivers.find((d) => d.id && !deletedDriverIds.has(d.id));
+  if (rosterDriver) {
+    return {
+      driverId: rosterDriver.id,
+      driverName: rosterDriver.full_name || 'Driver',
+      distanceKm: null,
+      method: 'active_fallback',
+    };
+  }
+
   return null;
 }
 

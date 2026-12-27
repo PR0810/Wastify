@@ -10,7 +10,7 @@ import { REPORT_TYPES, STATUS_COLORS, formatTimeAgo } from '@/lib/constants';
 import { VehicleMap, type VehiclePos, MapPlaceholder } from '@/components/VehicleMap';
 import { SmartDustbinMonitor } from '@/components/SmartDustbinMonitor';
 import { cleanFoodDescription, extractNgoPhoto, extractNgoPickupLocation } from '@/lib/foodOtp';
-import { extractAiDispatchInfo, stripAiDispatchTag, autoDispatchOverflowingDustbins } from '@/lib/autoDispatchAgent';
+import { extractAiDispatchInfo, stripAiDispatchTag, autoDispatchOverflowingDustbins, findNearestDriverForReport } from '@/lib/autoDispatchAgent';
 import {
   isScrapShop,
   extractShopName,
@@ -27,6 +27,7 @@ const DELETED_REPORTS_KEY = 'wastify_admin_deleted_reports';
 const DELETED_FOOD_KEY = 'wastify_admin_deleted_food';
 const DELETED_USERS_KEY = 'wastify_admin_deleted_users';
 const DELETED_USER_AREA_CITY = '__DELETED_USER__';
+const ACTIVE_DRIVERS_AREA_CITY = '__ACTIVE_DRIVERS__';
 
 function getDeletedIds(key: string): string[] {
   try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
@@ -74,7 +75,8 @@ export function AdminDashboard() {
     ]);
     const deletedReportIds = getDeletedIds(DELETED_REPORTS_KEY);
     const deletedFoodIds = getDeletedIds(DELETED_FOOD_KEY);
-    setReports(((reportsRes.data as (WasteReport & { driver?: Profile; reporter?: Profile })[]) ?? []).filter(r => r.description !== '[ADMIN_DELETED]' && !deletedReportIds.includes(r.id)));
+    const loadedReports = ((reportsRes.data as (WasteReport & { driver?: Profile; reporter?: Profile })[]) ?? []).filter(r => r.description !== '[ADMIN_DELETED]' && !deletedReportIds.includes(r.id));
+    setReports(loadedReports);
     setFoodListings(((foodRes.data as (SurplusFood & { citizen?: Profile; ngo?: Profile })[]) ?? []).filter(f => f.description !== '[ADMIN_DELETED]' && !deletedFoodIds.includes(f.id)));
     const allAreas = (areasRes.data as Area[]) ?? [];
     const dbDeletedUserIds = new Set(
@@ -95,9 +97,57 @@ export function AdminDashboard() {
     }
 
     const profiles = ((profilesRes.data as Profile[]) ?? []).filter(p => !allDeletedSet.has(p.id));
+    const activeDriversList = profiles.filter(p => p.role === 'driver');
     setAllProfiles(profiles);
-    setDrivers(profiles.filter(p => p.role === 'driver'));
-    setAreas(allAreas.filter(a => a.city !== SCRAP_SHOP_AREA_CITY && a.city !== DELETED_USER_AREA_CITY));
+    setDrivers(activeDriversList);
+    setAreas(
+      allAreas.filter(
+        a =>
+          a.city !== SCRAP_SHOP_AREA_CITY &&
+          a.city !== DELETED_USER_AREA_CITY &&
+          a.city !== ACTIVE_DRIVERS_AREA_CITY
+      )
+    );
+
+    // Sync active driver roster to areas so Citizens' AI Auto-Dispatch can always find a valid driver
+    const rosterRow = allAreas.find(a => a.city === ACTIVE_DRIVERS_AREA_CITY && a.name === 'roster');
+    const rosterPayload = {
+      drivers: activeDriversList.map(d => ({ id: d.id, full_name: d.full_name || 'Driver' })),
+      updatedAt: new Date().toISOString(),
+    };
+    if (rosterRow) {
+      void supabase.from('areas').update({ boundary_geojson: rosterPayload }).eq('id', rosterRow.id);
+    } else if (activeDriversList.length > 0) {
+      void supabase.from('areas').insert({
+        name: 'roster',
+        city: ACTIVE_DRIVERS_AREA_CITY,
+        boundary_geojson: rosterPayload,
+      });
+    }
+
+    // Auto-dispatch any pending unassigned citizen reports
+    const pendingUnassigned = loadedReports.filter(r => r.status === 'pending' && !r.assigned_to);
+    if (pendingUnassigned.length > 0 && activeDriversList.length > 0) {
+      void (async () => {
+        for (const r of pendingUnassigned) {
+          const nearest = await findNearestDriverForReport(r.latitude, r.longitude);
+          if (nearest) {
+            const distTag = nearest.distanceKm !== null ? ` • ${nearest.distanceKm.toFixed(2)} km` : '';
+            const nextDesc = r.description.includes('[AI_DISPATCH:')
+              ? r.description
+              : `[AI_DISPATCH: ${nearest.driverName}${distTag}] ${r.description}`;
+            await supabase
+              .from('waste_reports')
+              .update({
+                assigned_to: nearest.driverId,
+                status: 'in_progress',
+                description: nextDesc,
+              })
+              .eq('id', r.id);
+          }
+        }
+      })();
+    }
     setScrapShopAreas(allAreas.filter(a => a.city === SCRAP_SHOP_AREA_CITY));
     setAssignments(
       ((assignRes.data as (DriverAssignment & { driver: Profile; area: Area })[]) ?? []).filter(
