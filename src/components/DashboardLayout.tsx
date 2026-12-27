@@ -24,6 +24,7 @@ import {
   Clock,
   Bot,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -178,6 +179,13 @@ export function DashboardLayout({
           icon: <Trash2 className="h-5 w-5 text-emerald-600" />,
           isAction: true,
           actionType: 'admin-tab-smart_dustbins',
+        },
+        {
+          label: 'Manage Users',
+          path: '/app?tab=users',
+          icon: <Users className="h-5 w-5 text-purple-600" />,
+          isAction: true,
+          actionType: 'admin-tab-users',
         },
       ];
     }

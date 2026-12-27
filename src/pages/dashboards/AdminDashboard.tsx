@@ -41,7 +41,7 @@ function addDeletedId(key: string, id: string) {
 export function AdminDashboard() {
   const { profile } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'users' | 'smart_dustbins' | 'vehicles' | 'rewards' | 'learning'>('overview');
-  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'citizen' | 'driver' | 'ngo' | 'scrap_shop'>('all');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'citizen' | 'driver' | 'ngo' | 'scrap_shop' | 'admin'>('all');
   const [userSearch, setUserSearch] = useState('');
   const [reports, setReports] = useState<(WasteReport & { driver?: Profile; reporter?: Profile })[]>([]);
   const [foodListings, setFoodListings] = useState<(SurplusFood & { citizen?: Profile; ngo?: Profile })[]>([]);
@@ -850,6 +850,7 @@ export function AdminDashboard() {
                     { id: 'driver', label: 'Drivers' },
                     { id: 'ngo', label: 'NGOs' },
                     { id: 'scrap_shop', label: 'Scrap Shops' },
+                    { id: 'admin', label: 'Admins' },
                   ].map((f) => (
                     <button
                       key={f.id}
@@ -871,7 +872,7 @@ export function AdminDashboard() {
                     type="text"
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Search name or phone..."
+                    placeholder="Search name, ID, or phone..."
                     className="input pl-9 py-1.5 text-xs"
                   />
                 </div>
@@ -885,11 +886,13 @@ export function AdminDashboard() {
                   if (userRoleFilter === 'ngo' && (u.role !== 'ngo' || uIsScrap)) return false;
                   if (userRoleFilter === 'citizen' && u.role !== 'citizen') return false;
                   if (userRoleFilter === 'driver' && u.role !== 'driver') return false;
+                  if (userRoleFilter === 'admin' && u.role !== 'admin') return false;
 
                   if (userSearch.trim()) {
                     const q = userSearch.toLowerCase();
                     return (
                       (u.full_name || '').toLowerCase().includes(q) ||
+                      (u.id || '').toLowerCase().includes(q) ||
                       (u.phone || '').toLowerCase().includes(q) ||
                       cleanNgoAddress(u.address).toLowerCase().includes(q)
                     );
@@ -938,6 +941,9 @@ export function AdminDashboard() {
                           </div>
 
                           <div className="text-xs text-slate-600 space-y-1 bg-slate-50 rounded-xl p-2.5">
+                            <p className="font-mono text-[10px] text-slate-500 truncate" title={u.id}>
+                              🆔 ID: {u.id}
+                            </p>
                             <p>📞 {u.phone || 'No phone'}</p>
                             {displayAddress && <p className="truncate">📍 {displayAddress}</p>}
                             <p className="text-[11px] text-slate-400">
