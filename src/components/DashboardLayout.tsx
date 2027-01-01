@@ -25,8 +25,12 @@ import {
   Bot,
   Trash2,
   Users,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { supabase } from '@/lib/supabase';
 import { useLanguage } from '@/context/LanguageContext';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { getRoleInfo } from '@/lib/constants';
@@ -55,6 +59,12 @@ export function DashboardLayout({
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordMsg, setPasswordMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Driver GPS tracking state (shared via custom events)
   const [driverGpsOn, setDriverGpsOn] = useState(false);
@@ -244,6 +254,29 @@ export function DashboardLayout({
     setSidebarOpen(false);
     await signOut();
     navigate('/');
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPasswordMsg(null);
+    if (newPassword.length < 6) {
+      setPasswordMsg({ type: 'error', text: 'Password must be at least 6 characters.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordMsg({ type: 'error', text: 'Passwords do not match.' });
+      return;
+    }
+    setPasswordSaving(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setPasswordSaving(false);
+    if (error) {
+      setPasswordMsg({ type: 'error', text: error.message });
+      return;
+    }
+    setPasswordMsg({ type: 'success', text: 'Password updated successfully!' });
+    setNewPassword('');
+    setConfirmPassword('');
   }
 
   function handleNavClick(item: NavItem) {
@@ -548,6 +581,74 @@ export function DashboardLayout({
                 </span>
                 <span className="font-bold text-emerald-700">Active & Verified</span>
               </div>
+            </div>
+
+            {/* Change Password Section */}
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowChangePassword((prev) => !prev);
+                  setPasswordMsg(null);
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Change Password</span>
+                </span>
+                <span className="text-[11px] text-emerald-700">{showChangePassword ? 'Hide' : 'Update'}</span>
+              </button>
+
+              {showChangePassword && (
+                <form onSubmit={handleChangePassword} className="mt-2.5 space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  {passwordMsg && (
+                    <div
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+                        passwordMsg.type === 'success'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                          : 'bg-red-100 text-red-700 border border-red-200'
+                      }`}
+                    >
+                      {passwordMsg.text}
+                    </div>
+                  )}
+                  <div className="relative">
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New password (min 6 chars)"
+                      className="w-full rounded-xl border border-slate-300 bg-white pl-3 pr-9 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((p) => !p)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showNewPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm new password"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={passwordSaving}
+                    className="w-full rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {passwordSaving ? 'Updating Password...' : 'Save New Password'}
+                  </button>
+                </form>
+              )}
             </div>
 
             <div className="mt-6 flex gap-3">
