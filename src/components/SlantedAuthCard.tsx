@@ -26,7 +26,7 @@ interface SlantedAuthCardProps {
 export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, authError, clearAuthError } = useAuth();
   const { t } = useLanguage();
 
   const [isSignUp, setIsSignUp] = useState(initialMode === 'signup');
@@ -255,10 +255,10 @@ export function SlantedAuthCard({ initialMode = 'signin' }: SlantedAuthCardProps
               <p className="text-xs text-slate-500 mt-1">{t('auth.signInSub')}</p>
             </div>
 
-            {loginError && (
+            {(loginError || authError) && (
               <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                <span>{loginError}</span>
+                <span>{loginError || authError}</span>
               </div>
             )}
 

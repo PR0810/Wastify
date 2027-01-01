@@ -7,6 +7,8 @@ type AuthContextType = {
   session: Session | null;
   profile: Profile | null;
   loading: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (
     email: string,
@@ -28,6 +30,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const clearAuthError = () => setAuthError(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -70,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await supabase.auth.signOut();
       setSession(null);
       setProfile(null);
+      setAuthError('This account has been deleted by the administrator. Please use a different email or ask Admin to restore it.');
       setLoading(false);
       return;
     }
@@ -109,15 +115,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signIn(email: string, password: string) {
+    setAuthError(null);
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) return { error: error.message };
     if (data.user) {
       const deleted = await isUserDeletedByAdmin(data.user.id);
       if (deleted) {
+        const msg = 'This account has been deleted by the administrator. Please use a different email or ask Admin to restore it.';
         await supabase.auth.signOut();
         setSession(null);
         setProfile(null);
-        return { error: 'This account has been deleted by the administrator.' };
+        setAuthError(msg);
+        return { error: msg };
       }
     }
     return { error: null };
@@ -192,7 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ session, profile, loading, signIn, signUp, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ session, profile, loading, authError, clearAuthError, signIn, signUp, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );
