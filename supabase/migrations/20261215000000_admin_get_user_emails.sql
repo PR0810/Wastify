@@ -6,7 +6,9 @@ SECURITY DEFINER
 SET search_path = public, auth
 AS $$
 BEGIN
-  IF NOT public.is_admin() THEN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'
+  ) THEN
     RAISE EXCEPTION 'Unauthorized: only administrators can view user emails';
   END IF;
 
