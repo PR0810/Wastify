@@ -100,13 +100,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     if (userProfile) {
-      // Sync address/phone from auth metadata if profile has them blank
+      // Sync address/phone and email from auth session/metadata if profile has them blank
       const { data: sessionData } = await supabase.auth.getSession();
-      const meta = sessionData.session?.user?.user_metadata;
+      const authUser = sessionData.session?.user;
+      const meta = authUser?.user_metadata;
+      const authEmail = authUser?.email;
+      const updates: Partial<Profile> = {};
+
       if (meta && (!userProfile.address || userProfile.address === '') && meta.address) {
-        await supabase.from('profiles').update({ address: meta.address, phone: meta.phone || userProfile.phone }).eq('id', userId);
+        updates.address = meta.address;
         userProfile.address = meta.address;
-        if (meta.phone) userProfile.phone = meta.phone;
+        if (meta.phone) {
+          updates.phone = meta.phone;
+          userProfile.phone = meta.phone;
+        }
+      }
+      if (authEmail && (!userProfile.avatar_url || !userProfile.avatar_url.startsWith('email:'))) {
+        updates.avatar_url = `email:${authEmail}`;
+        userProfile.avatar_url = `email:${authEmail}`;
+      }
+
+      if (Object.keys(updates).length > 0) {
+        await supabase.from('profiles').update(updates).eq('id', userId);
       }
     }
 
@@ -173,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .update({
             address: formattedAddress,
             phone: phone || '',
+            avatar_url: `email:${email}`,
           })
           .eq('id', signUpData.user.id);
       } catch (err) {

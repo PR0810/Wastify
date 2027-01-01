@@ -38,6 +38,13 @@ function addDeletedId(key: string, id: string) {
   if (!ids.includes(id)) { ids.push(id); localStorage.setItem(key, JSON.stringify(ids)); }
 }
 
+function extractProfileEmail(p?: Profile | null): string {
+  if (p?.avatar_url && p.avatar_url.startsWith('email:')) {
+    return p.avatar_url.slice('email:'.length);
+  }
+  return '';
+}
+
 export function AdminDashboard() {
   const { profile } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'food' | 'drivers' | 'scrap_shops' | 'users' | 'smart_dustbins' | 'vehicles' | 'rewards' | 'learning'>('overview');
@@ -47,6 +54,7 @@ export function AdminDashboard() {
   const [foodListings, setFoodListings] = useState<(SurplusFood & { citizen?: Profile; ngo?: Profile })[]>([]);
   const [drivers, setDrivers] = useState<Profile[]>([]);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
+  const [userEmailsMap, setUserEmailsMap] = useState<Record<string, string>>({});
   const [areas, setAreas] = useState<Area[]>([]);
   const [scrapShopAreas, setScrapShopAreas] = useState<Area[]>([]);
   const [deletedUserAreas, setDeletedUserAreas] = useState<Area[]>([]);
@@ -97,10 +105,30 @@ export function AdminDashboard() {
       }
     }
 
-    const profiles = ((profilesRes.data as Profile[]) ?? []).filter(p => !allDeletedSet.has(p.id));
+    const rawProfiles = (profilesRes.data as Profile[]) ?? [];
+    const profiles = rawProfiles.filter(p => !allDeletedSet.has(p.id));
     const activeDriversList = profiles.filter(p => p.role === 'driver');
     setAllProfiles(profiles);
     setDrivers(activeDriversList);
+
+    const emailLookup: Record<string, string> = {};
+    for (const p of rawProfiles) {
+      const em = extractProfileEmail(p);
+      if (em) emailLookup[p.id] = em;
+    }
+    try {
+      const { data: rpcEmails } = await supabase.rpc('admin_get_user_emails');
+      if (Array.isArray(rpcEmails)) {
+        for (const row of rpcEmails as { id: string; email: string }[]) {
+          if (row?.id && row?.email) {
+            emailLookup[row.id] = row.email;
+          }
+        }
+      }
+    } catch {
+      // RPC optional if migration not yet run
+    }
+    setUserEmailsMap(emailLookup);
     setAreas(
       allAreas.filter(
         a =>
@@ -283,12 +311,14 @@ export function AdminDashboard() {
       .maybeSingle();
 
     if (!existingDel) {
+      const targetEmail = userEmailsMap[targetUser.id] || extractProfileEmail(targetUser) || '';
       await supabase.from('areas').insert({
         name: targetUser.id,
         city: DELETED_USER_AREA_CITY,
         boundary_geojson: {
           deleted: true,
           fullName: targetUser.full_name || 'User',
+          email: targetEmail,
           role: targetUser.role,
           deletedBy: profile.id,
           deletedAt: new Date().toISOString(),
@@ -905,8 +935,10 @@ export function AdminDashboard() {
 
                   if (userSearch.trim()) {
                     const q = userSearch.toLowerCase();
+                    const uEmail = (userEmailsMap[u.id] || extractProfileEmail(u) || '').toLowerCase();
                     return (
                       (u.full_name || '').toLowerCase().includes(q) ||
+                      uEmail.includes(q) ||
                       (u.id || '').toLowerCase().includes(q) ||
                       (u.phone || '').toLowerCase().includes(q) ||
                       cleanNgoAddress(u.address).toLowerCase().includes(q)
@@ -939,6 +971,7 @@ export function AdminDashboard() {
                         ? '🛡️ Admin'
                         : '👤 Citizen';
                       const displayAddress = cleanNgoAddress(u.address);
+                      const userEmail = userEmailsMap[u.id] || extractProfileEmail(u);
                       return (
                         <div key={u.id} className="card-hover rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
                           <div className="flex items-start justify-between gap-2">
@@ -956,6 +989,11 @@ export function AdminDashboard() {
                           </div>
 
                           <div className="text-xs text-slate-600 space-y-1 bg-slate-50 rounded-xl p-2.5">
+                            {userEmail && (
+                              <p className="text-[11px] font-semibold text-slate-700 truncate" title={userEmail}>
+                                ✉️ {userEmail}
+                              </p>
+                            )}
                             <p className="font-mono text-[10px] text-slate-500 truncate" title={u.id}>
                               🆔 ID: {u.id}
                             </p>
@@ -995,12 +1033,16 @@ export function AdminDashboard() {
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {deletedUserAreas.map((dRow) => {
-                      const meta = dRow.boundary_geojson as { fullName?: string; role?: string; deletedAt?: string } | null;
+                      const meta = dRow.boundary_geojson as { fullName?: string; email?: string; role?: string; deletedAt?: string } | null;
+                      const deletedEmail = meta?.email || userEmailsMap[dRow.name] || '';
                       return (
                         <div key={dRow.id} className="rounded-xl border border-amber-200 bg-white p-3 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-0.5">
                             <p className="text-xs font-bold text-slate-900 truncate">
                               {meta?.fullName || 'Deleted User'} ({meta?.role || 'user'})
+                            </p>
+                            <p className="text-[11px] font-medium text-slate-700 truncate" title={deletedEmail || 'Email not available'}>
+                              ✉️ {deletedEmail || 'Email not recorded'}
                             </p>
                             <p className="font-mono text-[10px] text-slate-400 truncate">{dRow.name}</p>
                           </div>
