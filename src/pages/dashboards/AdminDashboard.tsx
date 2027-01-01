@@ -49,6 +49,7 @@ export function AdminDashboard() {
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
   const [scrapShopAreas, setScrapShopAreas] = useState<Area[]>([]);
+  const [deletedUserAreas, setDeletedUserAreas] = useState<Area[]>([]);
   const [assignments, setAssignments] = useState<(DriverAssignment & { driver: Profile; area: Area })[]>([]);
   const [vehicles, setVehicles] = useState<(VehicleLocation & { driver: Profile })[]>([]);
   const [rewards, setRewards] = useState<(Reward & { user: Profile })[]>([]);
@@ -108,6 +109,7 @@ export function AdminDashboard() {
           a.city !== ACTIVE_DRIVERS_AREA_CITY
       )
     );
+    setDeletedUserAreas(allAreas.filter(a => a.city === DELETED_USER_AREA_CITY));
 
     // Sync active driver roster to areas so Citizens' AI Auto-Dispatch can always find a valid driver
     const rosterRow = allAreas.find(a => a.city === ACTIVE_DRIVERS_AREA_CITY && a.name === 'roster');
@@ -286,6 +288,8 @@ export function AdminDashboard() {
         city: DELETED_USER_AREA_CITY,
         boundary_geojson: {
           deleted: true,
+          fullName: targetUser.full_name || 'User',
+          role: targetUser.role,
           deletedBy: profile.id,
           deletedAt: new Date().toISOString(),
         },
@@ -305,6 +309,17 @@ export function AdminDashboard() {
     }
 
     addDeletedId(DELETED_USERS_KEY, targetUser.id);
+    loadData();
+  }
+
+  async function restoreUserAccount(areaRow: Area) {
+    await supabase.from('areas').delete().eq('id', areaRow.id);
+    try {
+      const ids = getDeletedIds(DELETED_USERS_KEY).filter((id) => id !== areaRow.name);
+      localStorage.setItem(DELETED_USERS_KEY, JSON.stringify(ids));
+    } catch {
+      // ignore
+    }
     loadData();
   }
 
@@ -965,6 +980,43 @@ export function AdminDashboard() {
                   </div>
                 );
               })()}
+
+              {deletedUserAreas.length > 0 && (
+                <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-sm font-bold text-amber-950">
+                        Blocked / Deleted Accounts ({deletedUserAreas.length})
+                      </h4>
+                      <p className="text-xs text-amber-800">
+                        These accounts are blocked from logging in. Click Restore to allow them to log in again.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {deletedUserAreas.map((dRow) => {
+                      const meta = dRow.boundary_geojson as { fullName?: string; role?: string; deletedAt?: string } | null;
+                      return (
+                        <div key={dRow.id} className="rounded-xl border border-amber-200 bg-white p-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {meta?.fullName || 'Deleted User'} ({meta?.role || 'user'})
+                            </p>
+                            <p className="font-mono text-[10px] text-slate-400 truncate">{dRow.name}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => restoreUserAccount(dRow)}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
